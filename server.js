@@ -1,4 +1,4 @@
-// BushiChat الذهبي — تطبيق محادثة تجريبي — الإصدار 12 — صُمّم هذا التطبيق على يد أحمد برجاوي
+// BushiChat الذهبي — تطبيق محادثة تجريبي — الإصدار 13 — صُمّم هذا التطبيق على يد أحمد برجاوي
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -936,7 +936,7 @@ server.listen(PORT, () => console.log('chat app on ' + PORT));
 const PAGE = `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>BushiChat الذهبي — الإصدار 12 (نسخة تجريبية)</title>
+<title>BushiChat الذهبي — الإصدار 13 (نسخة تجريبية)</title>
 <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BushiChat"><meta name="theme-color" content="#141005">
 <style>
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -1083,14 +1083,14 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 #statusProgressWrap{position:absolute;top:14px;right:16px;left:16px;height:4px;background:rgba(255,255,255,.35);border-radius:4px;overflow:hidden;z-index:5}
 #statusProgress{height:100%;width:0;background:#25d366;border-radius:4px}
 #statusViewMedia{max-width:100%;max-height:76vh;border-radius:12px;display:none;background:#000}
-#statusLoading{display:none;flex-direction:column;align-items:center;gap:12px;z-index:6;font-weight:800}
+#statusLoading{display:none;flex-direction:column;align-items:center;gap:12px;z-index:6;font-weight:800;pointer-events:none}
 #statusLoading .spin{width:46px;height:46px;border-radius:50%;border:5px solid rgba(255,255,255,.25);border-top-color:#d4af37;animation:stspin .8s linear infinite}
 @keyframes stspin{to{transform:rotate(360deg)}}
 #statusPlayBtn{display:none;z-index:6;background:linear-gradient(120deg,#b8912a,#d4af37);color:#141005;border-radius:50%;width:84px;height:84px;font-size:34px;font-weight:900;box-shadow:0 8px 28px rgba(0,0,0,.5)}
 #statusErr{display:none;z-index:6;background:rgba(20,16,5,.92);border:1px solid #d4af37;border-radius:16px;padding:18px;text-align:center;max-width:340px;line-height:1.7}
 #statusErr button{margin:10px 5px 0;padding:11px 20px;border-radius:24px;font-weight:900;background:linear-gradient(120deg,#b8912a,#d4af37);color:#141005}
 .statusnav{position:absolute;top:50%;transform:translateY(-50%);z-index:6;width:44px;height:64px;border-radius:14px;background:rgba(255,255,255,.14);color:#fff;font-size:30px;font-weight:900;display:none}
-#statusMuteBtn{position:absolute;bottom:26px;inset-inline-end:20px;background:rgba(255,255,255,.2);color:#fff;border-radius:24px;padding:10px 18px;font-weight:800;display:none;z-index:5}
+#statusMuteBtn{position:absolute;bottom:26px;inset-inline-end:20px;background:rgba(255,255,255,.2);color:#fff;border-radius:24px;padding:12px 20px;font-weight:800;display:none;z-index:8;pointer-events:auto;min-height:48px;font-size:16px}
 #statusRec{position:fixed;inset:0;background:#000;z-index:110;display:none;flex-direction:column}
 #statusRec.open{display:flex}
 #statusRecVideo{flex:1;width:100%;object-fit:cover;background:#000;min-height:0}
@@ -1327,21 +1327,21 @@ body.dark .deletednote{color:#ffb4ab}
 body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 #schedbar input{padding:11px;border:1.5px solid #d9c98a;border-radius:12px;font-size:15px;font-family:inherit;background:#fff;color:#141005}
 #schedList{width:100%;font-size:13px;line-height:1.9}
-#statusDlBtn{position:absolute;bottom:26px;inset-inline-start:20px;background:linear-gradient(120deg,#b8912a,#d4af37);color:#141005;border-radius:24px;padding:10px 18px;font-weight:900;display:none;z-index:5}
+#statusDlBtn{position:absolute;bottom:26px;inset-inline-start:20px;background:linear-gradient(120deg,#b8912a,#d4af37);color:#141005;border-radius:24px;padding:12px 20px;font-weight:900;display:none;z-index:8;pointer-events:auto;min-height:48px}
 </style></head><body>
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
 <div id="authview">
-<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><span class="sub">الإصدار 12 — النسخة الذهبية التجريبية</span></div>
+<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><span class="sub">الإصدار 13 — النسخة الذهبية التجريبية</span></div>
 <div class="login">
 <img src="/icon-192.png" alt="BushiChat" style="width:96px;height:96px;border-radius:24px;display:block;margin:18px auto 8px"><h2>أهلًا بك في BushiChat الذهبي 👑</h2>
-<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 12<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
+<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 13<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
 <div class="tabs"><button type="button" id="tabNew" class="on" onclick="setTab(1)">حساب جديد</button><button type="button" id="tabLogin" onclick="setTab(0)">تسجيل دخول</button></div>
 <label>رقم الهاتف</label>
 <div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc('auth')">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
 <label>رمز سري من 4 أرقام</label><input class="field" id="inPin" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
 <button type="button" class="bigbtn" id="authBtn" onclick="doAuth()">إنشاء الحساب</button>
-<div class="credit">BushiChat — الإصدار 12<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
+<div class="credit">BushiChat — الإصدار 13<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
 </div></div>
 <div id="homeview" class="hidden">
 <div class="hdr"><img src="/icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1;min-width:0"><h1 style="font-size:19px">BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><div class="sub" id="myInfo"></div></div><div class="avatar" id="myAvatar" style="width:40px;height:40px;font-size:17px">؟</div></div>
@@ -1497,7 +1497,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 </div>
 <div class="setsec"><h3>ℹ️ حول التطبيق</h3>
 <div class="hint" style="font-size:15px;color:inherit;text-align:center">
-<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>BushiChat الذهبي</b> — الإصدار 12 (تجريبي) 👑<br>
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>BushiChat الذهبي</b> — الإصدار 13 (تجريبي) 👑<br>
 محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
 التسجيل برقم الهاتف فقط، مع مزامنة جهات اتصال الهاتف وإعدادات كاميرا وميكروفون داخل التطبيق<br>رسائل صوتية حتى 10 دقائق وفيديو حالة حتى 4 دقائق<br>
 صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
@@ -1505,7 +1505,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
-<div class="credit">BushiChat — الإصدار 12<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+<div class="credit">BushiChat — الإصدار 13<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
 <div id="tabbar">
 <button type="button" class="tabbtn on" id="tabbtn-chats" onclick="switchTab('chats')"><span class="tabbadge" id="badge-chats"></span><span class="ic">💬</span>المحادثات</button>
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
@@ -2763,6 +2763,9 @@ function deleteStatus(id){
   api('/api/status/delete','POST',{id:id}).then(function(){toast('تم حذف الحالة');loadStatus();}).catch(function(e){toast(e.message);});
 }
 var statusTimer=null,statusDurMs=5000,statusStart=0,statusIsVideo=false,statusErrShown=false,statusQueue=[],statusQueueIdx=0,statusQueueMine=false;
+// v13: once Ali turns sound on, remember it for the rest of the session so the
+// next status (and next open) does not silently reset to muted again.
+var statusSoundOn=false;
 function statusMediaSrc(s){return s.mediaUrl||s.data||'';}
 function setStatusLoading(on){var el=$('statusLoading');if(el)el.style.display=on?'flex':'none';}
 function showStatusPlayBtn(on){var el=$('statusPlayBtn');if(el)el.style.display=on?'block':'none';}
@@ -2773,16 +2776,41 @@ function closeStatusView(){
   setStatusLoading(false);showStatusPlayBtn(false);showStatusErr(false);
   $('statusOverlay').className='overlay';
 }
+function syncStatusMuteBtn(){
+  var v=$('statusViewMedia'),b=$('statusMuteBtn');if(!b)return;
+  var on=!!(v&&!v.muted&&v.volume>0);
+  b.textContent=on?'🔊 كتم الصوت':'🔇 تشغيل الصوت';
+  b.setAttribute('aria-pressed',on?'true':'false');
+}
 function playStatusWithSound(){
-  var v=$('statusViewMedia');v.muted=false;
-  $('statusMuteBtn').textContent='🔊 كتم الصوت';
-  showStatusPlayBtn(false);setStatusLoading(true);
-  var pr=v.play();
-  if(pr&&pr.catch)pr.catch(function(){setStatusLoading(false);showStatusPlayBtn(true);});
+  var v=$('statusViewMedia');
+  statusSoundOn=true;
+  try{v.removeAttribute('muted');}catch(e){}
+  v.defaultMuted=false;v.muted=false;v.volume=1;
+  syncStatusMuteBtn();showStatusPlayBtn(false);
+  // v13: only show the spinner when actually waiting for data. Unmuting a video
+  // that is already playing fires no new 'playing' event, so the old code left
+  // the «جارٍ التحميل» spinner up forever and the tap looked like it did nothing.
+  if(v.paused||v.readyState<3)setStatusLoading(true);else setStatusLoading(false);
+  var pr=null;
+  try{pr=v.play();}catch(e){}
+  if(pr&&pr.then){
+    pr.then(function(){setStatusLoading(false);syncStatusMuteBtn();}).catch(function(err){
+      setStatusLoading(false);
+      if(err&&err.name==='NotAllowedError'){
+        // Browser refused sound playback: fall back to muted and keep the button honest.
+        v.muted=true;statusSoundOn=false;syncStatusMuteBtn();showStatusPlayBtn(true);
+      }else{
+        syncStatusMuteBtn();
+        if(v.paused)showStatusPlayBtn(true);
+      }
+    });
+  }else setStatusLoading(false);
 }
 function toggleStatusPlay(){
   var v=$('statusViewMedia');if(!statusIsVideo||statusErrShown)return;
   if(v.paused)playStatusWithSound();
+  else if(v.muted||v.volume===0)playStatusWithSound();
   else{v.pause();showStatusPlayBtn(true);}
 }
 var statusRetryCount=0;
@@ -2796,8 +2824,8 @@ function retryStatusVideo(){
 }
 function toggleStatusMute(){
   var v=$('statusViewMedia');
-  if(v.muted||v.paused){playStatusWithSound();return;}
-  v.muted=true;$('statusMuteBtn').textContent='🔇 تشغيل الصوت';
+  if(v.muted||v.volume===0||v.paused){playStatusWithSound();return;}
+  statusSoundOn=false;v.muted=true;syncStatusMuteBtn();
 }
 function stepStatus(dir){
   var next=statusQueueIdx+dir;
@@ -2835,14 +2863,17 @@ function showStatusAt(s,mine){
   if(s.type==='photo'&&statusMediaSrc(s)){img.src=statusMediaSrc(s);img.style.display='block';txt.textContent=s.text||'';txt.style.fontSize='19px';}
   else if(s.type==='video'&&statusMediaSrc(s)){
     statusIsVideo=true;
-    vid.style.display='block';vid.muted=true;vid.playsInline=true;vid.preload='auto';
+    vid.style.display='block';vid.playsInline=true;vid.preload='auto';vid.volume=1;
+    try{vid.removeAttribute('muted');}catch(e){}
+    vid.defaultMuted=false;vid.muted=!statusSoundOn;
     txt.textContent=s.text||'';txt.style.fontSize='19px';
-    mute.style.display='block';mute.textContent='🔇 تشغيل الصوت';
+    mute.style.display='block';syncStatusMuteBtn();
     statusDurMs=Math.max(3000,Math.min(240000,(s.duration||30)*1000));
     setStatusLoading(true);
     vid.onloadedmetadata=function(){if(vid.duration&&isFinite(vid.duration))statusDurMs=Math.min(240000,vid.duration*1000);};
-    vid.oncanplay=function(){setStatusLoading(false);if(vid.paused&&!statusErrShown){var p2=vid.play();if(p2&&p2.catch)p2.catch(function(){});}};
-    vid.onplaying=function(){setStatusLoading(false);showStatusPlayBtn(false);};
+    vid.oncanplay=function(){setStatusLoading(false);if(vid.paused&&!statusErrShown){var p2=vid.play();if(p2&&p2.catch)p2.catch(function(){if(vid.paused&&!statusErrShown)showStatusPlayBtn(true);});}};
+    vid.onplaying=function(){setStatusLoading(false);showStatusPlayBtn(false);syncStatusMuteBtn();};
+    vid.onvolumechange=function(){syncStatusMuteBtn();};
     vid.onwaiting=function(){if(!vid.paused)setStatusLoading(true);};
     vid.onprogress=function(){try{if(vid.buffered&&vid.buffered.length&&vid.duration&&isFinite(vid.duration)){var pct=Math.min(100,Math.round(vid.buffered.end(vid.buffered.length-1)*100/vid.duration));var lt=$('statusLoadingText');if(lt)lt.textContent='جارٍ تحميل الفيديو… '+pct+'% 🎥';}}catch(e){}};
     preloadNextStatus();
@@ -2852,7 +2883,18 @@ function showStatusAt(s,mine){
     if(s.mime&&vid.canPlayType&&!vid.canPlayType(s.mime)){vid.src=statusMediaSrc(s);showStatusErr(true);toast('صيغة هذا الفيديو ('+s.mime+') ما بتشتغل على هذا الهاتف، نزّل الحالة وشاهدها من المعرض ⬇️',9000);}
     else{vid.src=statusMediaSrc(s);vid.load();}
     var pr=vid.play();
-    if(pr&&pr.catch)pr.catch(function(){setStatusLoading(false);showStatusPlayBtn(true);toast('اضغط ▶ لتشغيل الفيديو بالصوت');});
+    if(pr&&pr.catch)pr.catch(function(){
+      if(statusSoundOn&&!vid.muted){
+        // Sound autoplay refused on this open: play muted instead of freezing,
+        // and reset the remembered preference so the button tells the truth.
+        vid.muted=true;statusSoundOn=false;syncStatusMuteBtn();
+        var p3=vid.play();
+        if(p3&&p3.catch)p3.catch(function(){setStatusLoading(false);showStatusPlayBtn(true);});
+        else setStatusLoading(false);
+        return;
+      }
+      setStatusLoading(false);showStatusPlayBtn(true);toast('اضغط ▶ لتشغيل الفيديو بالصوت');
+    });
   }else{txt.textContent=s.text||'';txt.style.fontSize='29px';}
   $('statusOverlay').className='overlay open';
   statusStart=Date.now();$('statusProgress').style.width='0%';
@@ -3003,18 +3045,31 @@ function verifyPlayableVideo(blob,cb){
   setTimeout(function(){fin(false);},8000);
   v.src=url;
 }
-function compressStatusVideo(file,duration,cb){
+function compressStatusVideo(file,duration,cb,sourceHasAudio){
   // v12: re-encode ONLY incompatible videos. handleStatusVideo first probes the
   // file; already-playable H.264 MP4 uploads directly with no real-time transcode
   // (that transcode was the 3-4 minute wait). Canvas+MediaRecorder yields H.264
   // MP4 (or VP8 WebM) for HEVC/MOV/oversized files, 480p fast by default.
-  function fail(msg){toast(msg||'تعذّر تحويل هذا الفيديو لصيغة تشتغل على كل الهواتف 😕 جرّب فيديو MP4، أو غيّر إعداد كاميرا هاتفك من «كفاءة عالية/HEVC» إلى «توافق أفضل/H.264» وصوّر من جديد.',12000);cb(null);}
+  var failDone=false;
+  function fail(msg){
+    if(failDone)return;failDone=true;
+    try{closeAudioCtx();}catch(e){}
+    try{if(url)URL.revokeObjectURL(url);}catch(e2){}
+    toast(msg||'تعذّر تحويل هذا الفيديو لصيغة تشتغل على كل الهواتف 😕 جرّب فيديو MP4، أو غيّر إعداد كاميرا هاتفك من «كفاءة عالية/HEVC» إلى «توافق أفضل/H.264» وصوّر من جديد.',12000);cb(null);
+  }
   if(typeof MediaRecorder==='undefined'){fail('هذا التطبيق/المتصفح لا يدعم تحويل الفيديو (MediaRecorder). حدّث BushiChat أو جرّب Chrome 🎥');return;}
   var url=URL.createObjectURL(file);var v=document.createElement('video');
-  v.muted=true;v.playsInline=true;v.preload='auto';
-  var done=false;
+  // v13 ROOT CAUSE of silent statuses: this element used to be muted=true before
+  // its audio was captured through WebAudio, which silences the captured track
+  // in Chrome/WebView — the published video had a silent (or no) audio track, so
+  // the viewer's speaker button could never produce sound. The element's audio
+  // is routed only into the recorder graph below (never to the speakers), so it
+  // must stay unmuted at full volume while converting.
+  v.muted=false;v.volume=1;v.playsInline=true;v.preload='auto';
+  var done=false;var audioCtx=null;var audioPeak=0;var capturedAudioTracks=0;
+  function closeAudioCtx(){if(audioCtx){try{audioCtx.close();}catch(e){}audioCtx=null;}}
   function finish(blob){
-    if(done)return;done=true;try{URL.revokeObjectURL(url);}catch(e){}
+    if(done)return;done=true;closeAudioCtx();try{URL.revokeObjectURL(url);}catch(e){}
     if(!blob||!blob.size){fail();return;}
     verifyPlayableVideo(blob,function(ok){
       if(ok)cb(blob);
@@ -3031,34 +3086,99 @@ function compressStatusVideo(file,duration,cb){
       canvas.height=Math.max(2,Math.round(v.videoHeight*scale/2)*2);
       if(!canvas.captureStream){fail();return;}
       var stream=canvas.captureStream(fastQ?24:30);
+      var analyser=null;var analyserData=null;
       try{
         var AC=window.AudioContext||window.webkitAudioContext;
-        if(AC){var ac=new AC();var src=ac.createMediaElementSource(v);var dest=ac.createMediaStreamDestination();src.connect(dest);dest.stream.getAudioTracks().forEach(function(t){stream.addTrack(t);});if(ac.resume)ac.resume();}
-      }catch(e){}
+        if(AC){
+          audioCtx=new AC();
+          var src=audioCtx.createMediaElementSource(v);
+          var dest=audioCtx.createMediaStreamDestination();
+          src.connect(dest);
+          // Analyser lets us prove real sound flowed into the recording; if the
+          // source has audio but the peak stays at silence, we refuse to publish
+          // a silent status instead of shipping the bug again.
+          try{analyser=audioCtx.createAnalyser();analyser.fftSize=2048;analyserData=new Uint8Array(analyser.fftSize);src.connect(analyser);}catch(e2){analyser=null;}
+          dest.stream.getAudioTracks().forEach(function(t){t.enabled=true;stream.addTrack(t);});
+        }
+      }catch(e){audioCtx=null;}
+      if(!audioCtx){
+        // Fallback: capture the element's own stream (audio track included).
+        // Keep volume low but non-zero and unmuted so the track is not silenced.
+        try{
+          var cap=v.captureStream?v.captureStream():(v.mozCaptureStream?v.mozCaptureStream():null);
+          if(cap)cap.getAudioTracks().forEach(function(t){t.enabled=true;stream.addTrack(t);});
+          if(cap&&cap.getAudioTracks().length)v.volume=0.01;
+        }catch(e3){}
+      }
+      capturedAudioTracks=stream.getAudioTracks().length;
+      if(sourceHasAudio===true&&!capturedAudioTracks){
+        fail('ما قدرنا ننقل صوت هذا الفيديو أثناء التحويل، فما نشرناه بدون صوت 😕 جرّب فيديو MP4 بصيغة H.264، أو حدّث التطبيق وحاول من جديد 🎥');
+        return;
+      }
       var rec=makeRecorder(stream,statusVideoMimeCandidates(),{videoBitsPerSecond:fastQ?500000:900000,audioBitsPerSecond:fastQ?48000:64000});
       var chunks=[];var ctx=canvas.getContext('2d');var raf=null;var lastToast=0;
       toast('جارٍ تحويل الفيديو لصيغة تشتغل على كل الهواتف… بياخد وقت الفيديو نفسه 🎥 0%',9000);
       function draw(){
         if(done)return;
         try{ctx.drawImage(v,0,0,canvas.width,canvas.height);}catch(e){}
+        if(analyser&&analyserData){
+          try{
+            analyser.getByteTimeDomainData(analyserData);
+            for(var ai=0;ai<analyserData.length;ai++){var dev=Math.abs(analyserData[ai]-128);if(dev>audioPeak)audioPeak=dev;}
+          }catch(e4){}
+        }
         if(Date.now()-lastToast>5000&&duration>10){lastToast=Date.now();var pct=Math.min(99,Math.round(v.currentTime*100/Math.max(1,duration)));toast('جارٍ تحويل الفيديو… '+pct+'% ('+fmtDur(v.currentTime)+' / '+fmtDur(duration)+') 🎥 لا تسكّر التطبيق',9000);}
         if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(draw);else raf=requestAnimationFrame(draw);
       }
       rec.ondataavailable=function(ev){if(ev.data&&ev.data.size)chunks.push(ev.data);};
       rec.onstop=function(){
         if(raf)cancelAnimationFrame(raf);
+        if(sourceHasAudio===true&&capturedAudioTracks&&analyser&&audioPeak<=1){
+          // Source had a soundtrack but nothing audible reached the recorder:
+          // publishing would recreate Ali's silent-status bug, so stop here.
+          if(!done){done=true;closeAudioCtx();try{URL.revokeObjectURL(url);}catch(e){}}
+          fail('حوّلنا الفيديو بس الصوت ما انتقل معه، فما نشرناه بدون صوت 😕 جرّب نفس الفيديو من جديد، أو اختر نسخة MP4 بصيغة H.264 🎥');
+          return;
+        }
         var mime=(rec.mimeType||'video/webm').split(';')[0];
         finish(new Blob(chunks,{type:mime}));
       };
-      rec.onerror=function(){if(!done){done=true;try{URL.revokeObjectURL(url);}catch(e){}fail();}};
+      rec.onerror=function(){if(!done){done=true;closeAudioCtx();try{URL.revokeObjectURL(url);}catch(e){}fail();}};
       v.onended=function(){try{if(rec.state==='recording')rec.stop();}catch(e){fail();}};
-      v.onerror=function(){if(!done){done=true;fail('هذا الهاتف ما قدر يقرأ صيغة الفيديو (غالبًا HEVC/MOV). اختر فيديو MP4 أو غيّر إعداد الكاميرا إلى H.264 🎥');}};
+      v.onerror=function(){if(!done){done=true;closeAudioCtx();fail('هذا الهاتف ما قدر يقرأ صيغة الفيديو (غالبًا HEVC/MOV). اختر فيديو MP4 أو غيّر إعداد الكاميرا إلى H.264 🎥');}};
       setTimeout(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}},(duration+25)*1000);
-      rec.start(1000);draw();
-      var pr=v.play();if(pr&&pr.catch)pr.catch(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}fail();});
+      function beginConvert(){
+        if(done)return;
+        rec.start(1000);draw();
+        var pr=v.play();if(pr&&pr.catch)pr.catch(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}if(!done){done=true;closeAudioCtx();fail();}});
+      }
+      if(audioCtx&&audioCtx.resume&&audioCtx.state!=='running'){
+        // A suspended AudioContext records silence. Wait for it to run; if the
+        // browser keeps it suspended and the source has sound, fail loudly
+        // instead of publishing a silent status.
+        var resumed=false;
+        var resumeTimer=setTimeout(function(){
+          if(resumed||done)return;resumed=true;
+          if(audioCtx&&audioCtx.state!=='running'&&sourceHasAudio===true){
+            done=true;closeAudioCtx();try{URL.revokeObjectURL(url);}catch(e){}
+            fail('المتصفح ما سمح بتشغيل صوت الفيديو أثناء التحويل، فما نشرناه بدون صوت 😕 اضغط نشر الحالة من جديد 🎥');
+            return;
+          }
+          beginConvert();
+        },2000);
+        try{
+          var rp=audioCtx.resume();
+          if(rp&&rp.then)rp.then(function(){if(!resumed){resumed=true;clearTimeout(resumeTimer);beginConvert();}}).catch(function(){});
+        }catch(e5){}
+      }else beginConvert();
     }catch(e){fail();}
   };
   v.onerror=function(){fail('تعذّرت قراءة الفيديو على هذا الهاتف (غالبًا صيغة HEVC/MOV). اختر فيديو MP4 🎥');};
+  if(sourceHasAudio===null||typeof sourceHasAudio==='undefined'){
+    // Browser would not say whether a soundtrack exists: check the file bytes
+    // for an audio codec tag so the silent-result guard can still protect us.
+    try{sniffMp4Codec(file,function(codec){if(codec&&codec.audio)sourceHasAudio=true;});}catch(e){}
+  }
   v.src=url;
 }
 function sniffMp4Codec(file,cb){
@@ -3073,8 +3193,10 @@ function sniffMp4Codec(file,cb){
   }
   function has(bytes,tag){
     if(!bytes)return false;
-    for(var i=0;i+4<=bytes.length;i++){
-      if(bytes[i]===tag.charCodeAt(0)&&bytes[i+1]===tag.charCodeAt(1)&&bytes[i+2]===tag.charCodeAt(2)&&bytes[i+3]===tag.charCodeAt(3))return true;
+    for(var i=0;i+tag.length<=bytes.length;i++){
+      var ok=true;
+      for(var j=0;j<tag.length;j++){if(bytes[i+j]!==tag.charCodeAt(j)){ok=false;break;}}
+      if(ok)return true;
     }
     return false;
   }
@@ -3082,7 +3204,13 @@ function sniffMp4Codec(file,cb){
   var tail=file.size>2097152?file.slice(file.size-2097152):null;
   readSlice(head,function(hb){
     var finish=function(tb){
-      cb({h264:has(hb,'avc1')||has(tb,'avc1'),hevc:has(hb,'hvc1')||has(hb,'hev1')||has(tb,'hvc1')||has(tb,'hev1')});
+      // v13: also detect an audio track (mp4a=AAC in MP4, Opus/Vorbis/AAC in
+      // WebM/MKV) so a conversion that loses sound can be caught, and a truly
+      // silent original can be told apart from a conversion bug.
+      var audioTags=['mp4a','Opus','opus','A_AAC','A_OPUS','A_VORBIS','A_MPEG'];
+      var hasAudio=false;
+      for(var ti=0;ti<audioTags.length;ti++){if(has(hb,audioTags[ti])||has(tb,audioTags[ti])){hasAudio=true;break;}}
+      cb({h264:has(hb,'avc1')||has(tb,'avc1'),hevc:has(hb,'hvc1')||has(hb,'hev1')||has(tb,'hvc1')||has(tb,'hev1'),audio:hasAudio});
     };
     if(tail)readSlice(tail,finish);else finish(null);
   });
@@ -3101,8 +3229,11 @@ function handleStatusVideo(input){
   v.onloadedmetadata=function(){
     if(settled)return;
     var dur=v.duration||0;
+    // v13: does the original actually carry a soundtrack? (null = browser won't say)
+    var probeHasAudio=null;
+    try{if(v.audioTracks)probeHasAudio=v.audioTracks.length>0;}catch(e){}
     if(dur>240){settled=true;cleanup();toast('فيديو الحالة أطول من 4 دقائق، اختر فيديو أقصر');return;}
-    if(!v.videoWidth||!dur||!isFinite(dur)){settled=true;cleanup();compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);});return;}
+    if(!v.videoWidth||!dur||!isFinite(dur)){settled=true;cleanup();compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);},probeHasAudio);return;}
     // v12 fast path: already-playable H.264 MP4 of sane size/bitrate uploads
     // directly — no real-time transcode wait. Anything else is converted.
     var probe=document.createElement('video');
@@ -3111,26 +3242,29 @@ function handleStatusVideo(input){
     var sizeOk=file.size<=16000000&&(bitrate<=1800000||file.size<=6000000);
     if(!isMp4||!canH264||!sizeOk){
       settled=true;cleanup();
-      compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);});
+      compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);},probeHasAudio);
       return;
     }
     sniffMp4Codec(file,function(codec){
       if(settled)return;
       if(codec.hevc&&!codec.h264){
         settled=true;cleanup();
-        compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);});
+        compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);},probeHasAudio===null?codec.audio:probeHasAudio);
         return;
       }
       // Final proof this phone can actually decode+seek it before direct upload.
       var seekDone=false;
       function direct(){
         if(seekDone||settled)return;seekDone=true;settled=true;cleanup();
-        toast('فيديو جاهز بصيغة سريعة ⚡ جارٍ الرفع مباشرة بدون تحويل…');
+        // Direct upload sends the original bytes untouched, so its audio track
+        // is preserved exactly. Warn only if the original has no sound at all.
+        if(probeHasAudio===false&&!codec.audio)toast('ملاحظة: هذا الفيديو أصلًا بدون صوت 🔇 جارٍ رفعه كما هو…',9000);
+        else toast('فيديو جاهز بصيغة سريعة ⚡ جارٍ الرفع مباشرة بدون تحويل…');
         publishStatusVideo(file,dur,'video/mp4');
       }
       function convert(){
         if(seekDone||settled)return;seekDone=true;settled=true;cleanup();
-        compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);});
+        compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);},probeHasAudio===null?codec.audio:probeHasAudio);
       }
       v.onseeked=direct;
       v.oncanplay=function(){if(v.currentTime>0)direct();};

@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "12.0.0",
-  "description": "BushiChat Gold v12 - fast status video: direct upload for playable H.264 MP4 (probe avc1/canPlayType/seek), transcode only incompatible at 480p fast default, chunked resumable upload with progress %, viewer preload + immutable cache/ETag; plus all v11 features"
+  "version": "13.0.0",
+  "description": "BushiChat Gold v13 - status video sound fix: viewer unmute sets muted=false volume=1 and play(), honest speaker icon, remembered sound preference, tap-to-unmute; transcode no longer mutes the source before WebAudio capture (silent-track root cause), AudioContext resume gate, analyser silent-result guard, audio-track sniffing; plus all v12 features"
 }
