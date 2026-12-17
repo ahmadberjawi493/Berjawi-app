@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "11.0.0",
-  "description": "BushiChat Gold v11 - picked status videos ALWAYS re-encoded client-side to H.264 MP4 (VP8 WebM fallback) with progress + playable verification, HEVC/MOV guidance, broader mime acceptance, viewer canPlayType check; plus all v10 features"
+  "version": "12.0.0",
+  "description": "BushiChat Gold v12 - fast status video: direct upload for playable H.264 MP4 (probe avc1/canPlayType/seek), transcode only incompatible at 480p fast default, chunked resumable upload with progress %, viewer preload + immutable cache/ETag; plus all v11 features"
 }
