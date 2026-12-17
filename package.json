@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "9.0.0",
-  "description": "BushiChat Gold v9 - golden/black premium themes picker, hide online/last-seen/typing/read receipts, freeze last seen, anti-delete, download status, larger media limits, message scheduler, plus all v8 features"
+  "version": "10.0.0",
+  "description": "BushiChat Gold v10 - status media streamed via signed Range endpoint (fixes video status not playing), client-side status video compression, viewer loading/tap-to-play/error retry, multiple statuses grouped with next/prev, plus all v9 features"
 }

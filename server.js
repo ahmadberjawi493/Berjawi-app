@@ -1,4 +1,4 @@
-// BushiChat الذهبي — تطبيق محادثة تجريبي — الإصدار 9 — صُمّم هذا التطبيق على يد أحمد برجاوي
+// BushiChat الذهبي — تطبيق محادثة تجريبي — الإصدار 10 — صُمّم هذا التطبيق على يد أحمد برجاوي
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -232,9 +232,77 @@ function badgesFor(me) {
   const newStatus = db.statuses.filter(x => x.from !== me.phone && now - x.at < 86400000 && x.at > (me.statusSeenAt || 0) && canSee(db.users[x.from], me.phone, 'status')).length;
   return { chats: direct + grp, calls: missed, status: newStatus };
 }
+function mediaSecret() {
+  if (!db.mediaSecret) { db.mediaSecret = crypto.randomBytes(32).toString('hex'); save(); }
+  return db.mediaSecret;
+}
+function statusMediaSig(id, viewerPhone) {
+  return crypto.createHmac('sha256', mediaSecret()).update('status:' + id + ':' + viewerPhone).digest('hex').slice(0, 40);
+}
 function pubStatus(x, viewerPhone) {
   const u = db.users[x.from] || {};
-  return { id: x.id, from: x.from, name: nameForViewer(viewerPhone || x.from, x.from), savedName: savedNameFor(viewerPhone, x.from), ownName: userDisplayName(u, x.from), avatar: canSee(u, viewerPhone || x.from, 'avatar') ? (u.avatar || '') : '', type: x.type || 'text', text: x.text || '', data: x.data || '', mime: x.mime || '', duration: x.duration || 0, at: x.at, expiresAt: x.at + 86400000 };
+  const viewer = viewerPhone || x.from;
+  // v10: never inline huge base64 media in JSON (Android WebView choked on data: video src).
+  // Media is streamed from /api/status-media/:id with Range support via a signed per-viewer URL.
+  const mediaUrl = x.data ? ('/api/status-media/' + x.id + '?v=' + encodeURIComponent(viewer) + '&s=' + statusMediaSig(x.id, viewer)) : '';
+  return { id: x.id, from: x.from, name: nameForViewer(viewer, x.from), savedName: savedNameFor(viewerPhone, x.from), ownName: userDisplayName(u, x.from), avatar: canSee(u, viewer, 'avatar') ? (u.avatar || '') : '', type: x.type || 'text', text: x.text || '', data: '', mediaUrl: mediaUrl, mediaSize: x.data ? Math.round(x.data.length * 3 / 4) : 0, mime: x.mime || '', duration: x.duration || 0, at: x.at, expiresAt: x.at + 86400000 };
+}
+const statusMediaCache = new Map(); let statusMediaCacheBytes = 0;
+function statusMediaBuffer(x) {
+  const hit = statusMediaCache.get(x.id);
+  if (hit) { statusMediaCache.delete(x.id); statusMediaCache.set(x.id, hit); return hit; }
+  const m = /^data:([^;,]+)?(;base64)?,/.exec(x.data || '');
+  if (!m) return null;
+  let mime = String(x.mime || m[1] || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+  if (['video/mp4','video/webm','video/quicktime','video/3gpp','video/x-m4v','image/jpeg','image/png','image/webp','image/gif'].indexOf(mime) < 0) mime = 'application/octet-stream';
+  const buf = Buffer.from(String(x.data).slice(m[0].length), 'base64');
+  const entry = { buf: buf, mime: mime };
+  if (buf.length <= 40 * 1024 * 1024) {
+    statusMediaCache.set(x.id, entry); statusMediaCacheBytes += buf.length;
+    while (statusMediaCacheBytes > 96 * 1024 * 1024 && statusMediaCache.size > 1) {
+      const k = statusMediaCache.keys().next().value;
+      statusMediaCacheBytes -= statusMediaCache.get(k).buf.length; statusMediaCache.delete(k);
+    }
+  }
+  return entry;
+}
+function serveStatusMedia(req, res, u, p) {
+  const id = decodeURIComponent(p.slice('/api/status-media/'.length));
+  const x = db.statuses.find(z => z.id === id);
+  if (!x || !x.data || Date.now() - x.at >= 86400000) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('الحالة غير موجودة أو انتهت'); }
+  const viewer = String(u.searchParams.get('v') || '');
+  const sig = String(u.searchParams.get('s') || '');
+  const bearer = auth(req);
+  const okSig = viewer && sig && sig === statusMediaSig(id, viewer);
+  const viewerPhone = okSig ? viewer : (bearer ? bearer.phone : '');
+  if (!viewerPhone || (viewerPhone !== x.from && !canSee(db.users[x.from], viewerPhone, 'status'))) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('غير مسموح');
+  }
+  const entry = statusMediaBuffer(x);
+  if (!entry) { res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('وسائط الحالة تالفة'); }
+  const total = entry.buf.length;
+  const ext = entry.mime.indexOf('webm') >= 0 ? 'webm' : entry.mime.indexOf('quicktime') >= 0 ? 'mov' : entry.mime.indexOf('image/png') >= 0 ? 'png' : entry.mime.indexOf('image/') === 0 ? 'jpg' : 'mp4';
+  const headers = { 'Content-Type': entry.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600' };
+  if (u.searchParams.get('dl') === '1') headers['Content-Disposition'] = 'attachment; filename="bushichat-status-' + id + '.' + ext + '"';
+  const range = String(req.headers.range || '');
+  const rm = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+  if (rm && (rm[1] !== '' || rm[2] !== '')) {
+    let start, end;
+    if (rm[1] === '') { const suffix = parseInt(rm[2], 10); start = Math.max(0, total - suffix); end = total - 1; }
+    else { start = parseInt(rm[1], 10); end = rm[2] === '' ? total - 1 : Math.min(parseInt(rm[2], 10), total - 1); }
+    if (!(start >= 0 && start < total && end >= start)) {
+      res.writeHead(416, { 'Content-Range': 'bytes */' + total }); return res.end();
+    }
+    headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + total;
+    headers['Content-Length'] = end - start + 1;
+    res.writeHead(206, headers);
+    if (req.method === 'HEAD') return res.end();
+    return res.end(entry.buf.slice(start, end + 1));
+  }
+  headers['Content-Length'] = total;
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
+  return res.end(entry.buf);
 }
 function gcMemberDetail(phone, viewerPhone) {
   const u = db.users[phone] || {};
@@ -310,6 +378,7 @@ const server = http.createServer((req, res) => {
     user.token = crypto.randomBytes(24).toString('hex'); user.lastSeen = Date.now(); save();
     sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user), phoneBook: pubPhoneBook(user) });
   });
+  if (p.indexOf('/api/status-media/') === 0 && (req.method === 'GET' || req.method === 'HEAD')) return serveStatusMedia(req, res, u, p);
   const me = auth(req);
   if (p.indexOf('/api/') === 0 && !me) return sendJson(res, 401, { error: 'سجّل دخولك أولًا' });
   if (me) { me.lastSeen = Date.now(); processScheduled(); }
@@ -778,7 +847,7 @@ server.listen(PORT, () => console.log('chat app on ' + PORT));
 const PAGE = `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>BushiChat الذهبي — الإصدار 9 (نسخة تجريبية)</title>
+<title>BushiChat الذهبي — الإصدار 10 (نسخة تجريبية)</title>
 <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BushiChat"><meta name="theme-color" content="#141005">
 <style>
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -924,7 +993,14 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 .statusbtns button:active{background:#c9f2d8}
 #statusProgressWrap{position:absolute;top:14px;right:16px;left:16px;height:4px;background:rgba(255,255,255,.35);border-radius:4px;overflow:hidden;z-index:5}
 #statusProgress{height:100%;width:0;background:#25d366;border-radius:4px}
-#statusViewMedia{max-width:100%;max-height:76vh;border-radius:12px;display:none}
+#statusViewMedia{max-width:100%;max-height:76vh;border-radius:12px;display:none;background:#000}
+#statusLoading{display:none;flex-direction:column;align-items:center;gap:12px;z-index:6;font-weight:800}
+#statusLoading .spin{width:46px;height:46px;border-radius:50%;border:5px solid rgba(255,255,255,.25);border-top-color:#d4af37;animation:stspin .8s linear infinite}
+@keyframes stspin{to{transform:rotate(360deg)}}
+#statusPlayBtn{display:none;z-index:6;background:linear-gradient(120deg,#b8912a,#d4af37);color:#141005;border-radius:50%;width:84px;height:84px;font-size:34px;font-weight:900;box-shadow:0 8px 28px rgba(0,0,0,.5)}
+#statusErr{display:none;z-index:6;background:rgba(20,16,5,.92);border:1px solid #d4af37;border-radius:16px;padding:18px;text-align:center;max-width:340px;line-height:1.7}
+#statusErr button{margin:10px 5px 0;padding:11px 20px;border-radius:24px;font-weight:900;background:linear-gradient(120deg,#b8912a,#d4af37);color:#141005}
+.statusnav{position:absolute;top:50%;transform:translateY(-50%);z-index:6;width:44px;height:64px;border-radius:14px;background:rgba(255,255,255,.14);color:#fff;font-size:30px;font-weight:900;display:none}
 #statusMuteBtn{position:absolute;bottom:26px;inset-inline-end:20px;background:rgba(255,255,255,.2);color:#fff;border-radius:24px;padding:10px 18px;font-weight:800;display:none;z-index:5}
 #statusRec{position:fixed;inset:0;background:#000;z-index:110;display:none;flex-direction:column}
 #statusRec.open{display:flex}
@@ -1167,16 +1243,16 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
 <div id="authview">
-<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><span class="sub">الإصدار 9 — النسخة الذهبية التجريبية</span></div>
+<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><span class="sub">الإصدار 10 — النسخة الذهبية التجريبية</span></div>
 <div class="login">
 <img src="/icon-192.png" alt="BushiChat" style="width:96px;height:96px;border-radius:24px;display:block;margin:18px auto 8px"><h2>أهلًا بك في BushiChat الذهبي 👑</h2>
-<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 9<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
+<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 10<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
 <div class="tabs"><button type="button" id="tabNew" class="on" onclick="setTab(1)">حساب جديد</button><button type="button" id="tabLogin" onclick="setTab(0)">تسجيل دخول</button></div>
 <label>رقم الهاتف</label>
 <div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc('auth')">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
 <label>رمز سري من 4 أرقام</label><input class="field" id="inPin" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
 <button type="button" class="bigbtn" id="authBtn" onclick="doAuth()">إنشاء الحساب</button>
-<div class="credit">BushiChat — الإصدار 9<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
+<div class="credit">BushiChat — الإصدار 10<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
 </div></div>
 <div id="homeview" class="hidden">
 <div class="hdr"><img src="/icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1;min-width:0"><h1 style="font-size:19px">BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><div class="sub" id="myInfo"></div></div><div class="avatar" id="myAvatar" style="width:40px;height:40px;font-size:17px">؟</div></div>
@@ -1211,7 +1287,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <textarea id="statusIn" rows="2" maxlength="300" placeholder="اكتب حالتك… مثال: الحمد لله على كل حال 🌿"></textarea>
 <button type="button" class="bigbtn" style="margin-top:12px;padding:13px" onclick="postStatus()">نشر الحالة النصية</button>
 <div class="statusbtns"><button type="button" onclick="pickStatusPhoto()">📷 حالة صورة</button><button type="button" onclick="pickStatusVideo()">🎥 حالة فيديو</button><button type="button" onclick="recordStatusVideo()">🔴 تصوير فيديو</button></div>
-<div style="color:#667781;font-size:13px;margin-top:9px">فيديو الحالة حتى 4 دقائق، وكل الحالات تختفي بعد 24 ساعة.</div>
+<div style="color:#667781;font-size:13px;margin-top:9px">تقدر تنشر أكثر من حالة (نص وصور وفيديو)، وفيديو الحالة حتى 4 دقائق، وكل الحالات تختفي بعد 24 ساعة.</div>
 <input type="file" id="statusPhotoFile" accept="image/*" class="hidden" onchange="handleStatusPhoto(this)">
 <input type="file" id="statusVideoFile" accept="video/*" class="hidden" onchange="handleStatusVideo(this)">
 <div id="myStatus"></div>
@@ -1323,7 +1399,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 </div>
 <div class="setsec"><h3>ℹ️ حول التطبيق</h3>
 <div class="hint" style="font-size:15px;color:inherit;text-align:center">
-<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>BushiChat الذهبي</b> — الإصدار 9 (تجريبي) 👑<br>
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>BushiChat الذهبي</b> — الإصدار 10 (تجريبي) 👑<br>
 محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
 التسجيل برقم الهاتف فقط، مع مزامنة جهات اتصال الهاتف وإعدادات كاميرا وميكروفون داخل التطبيق<br>رسائل صوتية حتى 10 دقائق وفيديو حالة حتى 4 دقائق<br>
 صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
@@ -1331,7 +1407,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
-<div class="credit">BushiChat — الإصدار 9<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+<div class="credit">BushiChat — الإصدار 10<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
 <div id="tabbar">
 <button type="button" class="tabbtn on" id="tabbtn-chats" onclick="switchTab('chats')"><span class="tabbadge" id="badge-chats"></span><span class="ic">💬</span>المحادثات</button>
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
@@ -1367,7 +1443,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <button type="button" onclick="reactWith('❤️')">❤️</button><button type="button" onclick="reactWith('👍')">👍</button><button type="button" onclick="reactWith('😂')">😂</button><button type="button" onclick="reactWith('😮')">😮</button><button type="button" onclick="reactWith('🙏')">🙏</button><button type="button" onclick="reactWith('😢')">😢</button>
 </div></div>
 <div class="overlay" id="imgOverlay" onclick="closeOverlay('imgOverlay')"><button type="button" class="closeov">✕</button><img id="imgBig" alt=""><div id="imgCaption" style="margin-top:14px;font-size:17px;text-align:center"></div></div>
-<div class="overlay" id="statusOverlay" onclick="closeStatusView()"><div id="statusProgressWrap"><div id="statusProgress"></div></div><button type="button" class="closeov">✕</button><div id="statusViewName" style="opacity:.9;margin-bottom:16px;font-weight:800;z-index:4"></div><img id="statusViewImg" alt="" style="display:none"><video id="statusViewMedia" playsinline></video><div id="statusViewText"></div><div id="statusViewTime" style="opacity:.8;margin-top:18px;font-size:14px;z-index:4"></div><button type="button" id="statusMuteBtn" onclick="event.stopPropagation();toggleStatusMute()">🔇 تشغيل الصوت</button><button type="button" id="statusDlBtn" onclick="event.stopPropagation();downloadStatus()">⬇️ تنزيل الحالة</button></div>
+<div class="overlay" id="statusOverlay" onclick="closeStatusView()"><div id="statusProgressWrap"><div id="statusProgress"></div></div><button type="button" class="closeov">✕</button><div id="statusViewName" style="opacity:.9;margin-bottom:16px;font-weight:800;z-index:4"></div><img id="statusViewImg" alt="" style="display:none" onclick="event.stopPropagation()"><video id="statusViewMedia" playsinline preload="auto" onclick="event.stopPropagation();toggleStatusPlay()"></video><div id="statusLoading"><div class="spin"></div><div>جارٍ تحميل الفيديو… 🎥</div></div><button type="button" id="statusPrevBtn" class="statusnav" style="inset-inline-start:10px" onclick="event.stopPropagation();stepStatus(-1)">›</button><button type="button" id="statusNextBtn" class="statusnav" style="inset-inline-end:10px" onclick="event.stopPropagation();stepStatus(1)">‹</button><div id="statusCounter" style="position:absolute;top:30px;inset-inline-end:16px;z-index:6;font-weight:900;opacity:.9"></div><button type="button" id="statusPlayBtn" onclick="event.stopPropagation();playStatusWithSound()">▶</button><div id="statusErr" onclick="event.stopPropagation()"><div>تعذّر تشغيل فيديو الحالة على هذا الهاتف 😕<br>جرّب من جديد، أو نزّل الحالة وشاهدها من هاتفك.</div><button type="button" onclick="retryStatusVideo()">↻ حاول من جديد</button><button type="button" onclick="downloadStatus()">⬇️ تنزيل الحالة</button></div><div id="statusViewText"></div><div id="statusViewTime" style="opacity:.8;margin-top:18px;font-size:14px;z-index:4"></div><button type="button" id="statusMuteBtn" onclick="event.stopPropagation();toggleStatusMute()">🔇 تشغيل الصوت</button><button type="button" id="statusDlBtn" onclick="event.stopPropagation();downloadStatus()">⬇️ تنزيل الحالة</button></div>
 <div id="statusRec"><video id="statusRecVideo" autoplay playsinline muted></video><div id="statusRecBar"><span id="statusRecTimer" style="font-weight:800">0:00 / 4:00</span><button type="button" style="background:#e53935;color:#fff" onclick="stopStatusRecord(true)">⏹ إنهاء ونشر</button><button type="button" style="background:rgba(255,255,255,.2);color:#fff" onclick="stopStatusRecord(false)">إلغاء</button></div></div>
 <div id="callui">
 <video id="remoteVideo" autoplay playsinline></video>
@@ -2039,8 +2115,8 @@ function downloadStatus(){
   var s=currentStatusView;if(!s){toast('افتح حالة أولًا');return;}
   try{
     var a=document.createElement('a');
-    if(s.data){
-      a.href=s.data;
+    if(s.mediaUrl||s.data){
+      a.href=s.mediaUrl?(s.mediaUrl+'&dl=1'):s.data;
       var ext=s.type==='video'?((s.mime&&s.mime.indexOf('webm')>=0)?'webm':'mp4'):'jpg';
       a.download='bushichat-status-'+s.id+'.'+ext;
     }else{
@@ -2537,13 +2613,41 @@ function statusRow(s,mine){
   h+='</div>';
   return h;
 }
+function statusPreview(s){
+  return s.type==='photo'?('📷 صورة'+(s.text?' — '+s.text:'')):(s.type==='video'?('🎥 فيديو'+(s.duration?' '+fmtDur(s.duration):'')+(s.text?' — '+s.text:'')):s.text);
+}
 function renderStatus(){
-  var mh='';
-  (statusData.mine||[]).forEach(function(s){mh+=statusRow(s,true);});
+  var mine=(statusData.mine||[]).slice().sort(function(a,b){return b.at-a.at;});
+  var mh=mine.length?'<div style="margin:12px 2px 4px;font-weight:900">حالاتي ('+mine.length+') — تقدر تنشر أكثر من حالة ⭕</div>':'';
+  mine.forEach(function(s){mh+=statusRow(s,true);});
   $('myStatus').innerHTML=mh;
+  // group friends' statuses by person, newest person first, count badge like WhatsApp
+  var groups={},order=[];
+  (statusData.others||[]).forEach(function(s){
+    if(!groups[s.from]){groups[s.from]=[];order.push(s.from);}
+    groups[s.from].push(s);
+  });
+  order.sort(function(a,b){
+    var la=Math.max.apply(null,groups[a].map(function(x){return x.at;}));
+    var lb=Math.max.apply(null,groups[b].map(function(x){return x.at;}));
+    return lb-la;
+  });
   var h='';
-  (statusData.others||[]).forEach(function(s){h+=statusRow(s,false);});
+  order.forEach(function(from){
+    var list=groups[from].slice().sort(function(a,b){return b.at-a.at;});
+    var s=list[0];
+    h+='<div class="contact" onclick="viewPersonStatus(this)" data-from="'+esc(from)+'">';
+    h+=avatarHtml(dispName(s.name,s.from),s.avatar,'ring',null);
+    h+='<div class="main"><div class="nm">'+esc(dispName(s.name,s.from))+(list.length>1?' <span style="background:#d4af37;color:#141005;border-radius:12px;padding:1px 9px;font-size:12px;font-weight:900">'+list.length+' حالات</span>':'')+'</div><div class="last">'+esc(statusPreview(s))+'</div></div>';
+    h+='<div class="meta"><div class="tm">'+timeAgo(s.at)+'</div></div>';
+    h+='</div>';
+  });
   $('statusList').innerHTML=h||'<div class="empty">لا توجد حالات بعد من الأصدقاء.<br>انشر حالتك وخليهم يشوفوها ⭕</div>';
+}
+function viewPersonStatus(el){
+  var from=el.getAttribute('data-from');
+  var queue=(statusData.others||[]).filter(function(x){return x.from===from;}).sort(function(a,b){return a.at-b.at;});
+  if(queue.length)openStatusQueue(queue,0,false);
 }
 function postStatus(){
   var text=$('statusIn').value.trim();
@@ -2560,47 +2664,106 @@ function downloadStatusById(id,mine){
 function deleteStatus(id){
   api('/api/status/delete','POST',{id:id}).then(function(){toast('تم حذف الحالة');loadStatus();}).catch(function(e){toast(e.message);});
 }
-var statusTimer=null,statusDurMs=5000,statusStart=0;
+var statusTimer=null,statusDurMs=5000,statusStart=0,statusIsVideo=false,statusErrShown=false,statusQueue=[],statusQueueIdx=0,statusQueueMine=false;
+function statusMediaSrc(s){return s.mediaUrl||s.data||'';}
+function setStatusLoading(on){var el=$('statusLoading');if(el)el.style.display=on?'flex':'none';}
+function showStatusPlayBtn(on){var el=$('statusPlayBtn');if(el)el.style.display=on?'block':'none';}
+function showStatusErr(on){statusErrShown=!!on;var el=$('statusErr');if(el)el.style.display=on?'block':'none';if(on){setStatusLoading(false);showStatusPlayBtn(false);}}
 function closeStatusView(){
   if(statusTimer)clearInterval(statusTimer);statusTimer=null;
   var v=$('statusViewMedia');try{v.pause();v.removeAttribute('src');v.load();}catch(e){}
+  setStatusLoading(false);showStatusPlayBtn(false);showStatusErr(false);
   $('statusOverlay').className='overlay';
 }
+function playStatusWithSound(){
+  var v=$('statusViewMedia');v.muted=false;
+  $('statusMuteBtn').textContent='🔊 كتم الصوت';
+  showStatusPlayBtn(false);setStatusLoading(true);
+  var pr=v.play();
+  if(pr&&pr.catch)pr.catch(function(){setStatusLoading(false);showStatusPlayBtn(true);});
+}
+function toggleStatusPlay(){
+  var v=$('statusViewMedia');if(!statusIsVideo||statusErrShown)return;
+  if(v.paused)playStatusWithSound();
+  else{v.pause();showStatusPlayBtn(true);}
+}
+function retryStatusVideo(){
+  var s=currentStatusView;if(!s)return;
+  var v=$('statusViewMedia');showStatusErr(false);setStatusLoading(true);
+  v.src=statusMediaSrc(s)+'&r='+Date.now();v.load();
+  playStatusWithSound();
+}
 function toggleStatusMute(){
-  var v=$('statusViewMedia');v.muted=!v.muted;
-  $('statusMuteBtn').textContent=v.muted?'🔇 تشغيل الصوت':'🔊 كتم الصوت';
-  if(!v.muted){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}
+  var v=$('statusViewMedia');
+  if(v.muted||v.paused){playStatusWithSound();return;}
+  v.muted=true;$('statusMuteBtn').textContent='🔇 تشغيل الصوت';
+}
+function stepStatus(dir){
+  var next=statusQueueIdx+dir;
+  if(next<0)return;
+  if(next>=statusQueue.length){closeStatusView();return;}
+  openStatusQueue(statusQueue,next,statusQueueMine);
+}
+function openStatusQueue(queue,idx,mine){
+  statusQueue=queue;statusQueueIdx=idx;statusQueueMine=!!mine;
+  var s=queue[idx];if(!s)return;
+  showStatusAt(s,mine);
 }
 function viewStatus(el){
   var id=el.getAttribute('data-id');var mine=el.getAttribute('data-mine')==='1';
   var list=mine?(statusData.mine||[]):(statusData.others||[]);
   var s=null;list.forEach(function(x){if(x.id===id)s=x;});
   if(!s)return;
+  var queue=list.filter(function(x){return x.from===s.from;}).sort(function(a,b){return a.at-b.at;});
+  openStatusQueue(queue,queue.indexOf(s),mine);
+}
+function showStatusAt(s,mine){
   currentStatusView=s;
   if(statusTimer)clearInterval(statusTimer);
   $('statusViewName').textContent=mine?'حالتي':dispName(s.name,s.from);
   $('statusViewTime').textContent=fmtWhen(s.at)+' • '+timeAgo(s.at);
+  $('statusCounter').textContent=statusQueue.length>1?((statusQueueIdx+1)+' / '+statusQueue.length):'';
+  $('statusPrevBtn').style.display=statusQueueIdx>0?'block':'none';
+  $('statusNextBtn').style.display=statusQueueIdx<statusQueue.length-1?'block':'none';
   var img=$('statusViewImg'),vid=$('statusViewMedia'),txt=$('statusViewText'),mute=$('statusMuteBtn');
   img.style.display='none';vid.style.display='none';mute.style.display='none';txt.textContent='';
+  setStatusLoading(false);showStatusPlayBtn(false);showStatusErr(false);
   var dl=$('statusDlBtn');if(dl)dl.style.display='block';
-  try{vid.pause();vid.removeAttribute('src');}catch(e){}
-  statusDurMs=5000;
-  if(s.type==='photo'&&s.data){img.src=s.data;img.style.display='block';txt.textContent=s.text||'';txt.style.fontSize='19px';}
-  else if(s.type==='video'&&s.data){
-    vid.src=s.data;vid.style.display='block';vid.muted=true;vid.playsInline=true;
+  try{vid.pause();vid.removeAttribute('src');vid.load();}catch(e){}
+  statusDurMs=5000;statusIsVideo=false;
+  if(s.type==='photo'&&statusMediaSrc(s)){img.src=statusMediaSrc(s);img.style.display='block';txt.textContent=s.text||'';txt.style.fontSize='19px';}
+  else if(s.type==='video'&&statusMediaSrc(s)){
+    statusIsVideo=true;
+    vid.style.display='block';vid.muted=true;vid.playsInline=true;vid.preload='auto';
     txt.textContent=s.text||'';txt.style.fontSize='19px';
     mute.style.display='block';mute.textContent='🔇 تشغيل الصوت';
     statusDurMs=Math.max(3000,Math.min(240000,(s.duration||30)*1000));
+    setStatusLoading(true);
     vid.onloadedmetadata=function(){if(vid.duration&&isFinite(vid.duration))statusDurMs=Math.min(240000,vid.duration*1000);};
-    vid.onended=function(){closeStatusView();};
-    var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){toast('اضغط تشغيل الصوت لسماع الفيديو');});
+    vid.oncanplay=function(){setStatusLoading(false);};
+    vid.onplaying=function(){setStatusLoading(false);showStatusPlayBtn(false);};
+    vid.onwaiting=function(){if(!vid.paused)setStatusLoading(true);};
+    vid.onpause=function(){setStatusLoading(false);};
+    vid.onended=function(){stepStatus(1);};
+    vid.onerror=function(){showStatusErr(true);};
+    vid.src=statusMediaSrc(s);vid.load();
+    var pr=vid.play();
+    if(pr&&pr.catch)pr.catch(function(){setStatusLoading(false);showStatusPlayBtn(true);toast('اضغط ▶ لتشغيل الفيديو بالصوت');});
   }else{txt.textContent=s.text||'';txt.style.fontSize='29px';}
   $('statusOverlay').className='overlay open';
   statusStart=Date.now();$('statusProgress').style.width='0%';
   statusTimer=setInterval(function(){
-    var pct=Math.min(100,(Date.now()-statusStart)/statusDurMs*100);
+    var pct;
+    if(statusIsVideo){
+      if(statusErrShown)return;
+      var d=vid.duration&&isFinite(vid.duration)?vid.duration*1000:statusDurMs;
+      pct=d>0?Math.min(100,vid.currentTime*1000/d*100):0;
+      $('statusProgress').style.width=pct+'%';
+      return;
+    }
+    pct=Math.min(100,(Date.now()-statusStart)/statusDurMs*100);
     $('statusProgress').style.width=pct+'%';
-    if(pct>=100)closeStatusView();
+    if(pct>=100)stepStatus(1);
   },100);
 }
 function pickStatusPhoto(){$('statusPhotoFile').click();}
@@ -2645,17 +2808,63 @@ function publishStatusVideo(blob,duration){
   reader.onerror=function(){toast('تعذّر نشر الفيديو، حاول مرة أخرى');};
   reader.readAsDataURL(blob);
 }
+function compressStatusVideo(file,duration,cb){
+  // Small enough already: upload as-is. Large phone videos are re-encoded to max 720p
+  // (~800kbps) so they stream fast and play in Android WebView. Re-encode is realtime.
+  if(!file||file.size<=10000000||typeof MediaRecorder==='undefined'){cb(file);return;}
+  var url=URL.createObjectURL(file);var v=document.createElement('video');
+  v.muted=true;v.playsInline=true;v.preload='auto';
+  var done=false;
+  function finish(blob){if(done)return;done=true;try{URL.revokeObjectURL(url);}catch(e){}cb(blob&&blob.size&&blob.size<file.size?blob:file);}
+  v.onloadedmetadata=function(){
+    try{
+      var scale=Math.min(1,720/Math.max(v.videoWidth||720,v.videoHeight||720));
+      var canvas=document.createElement('canvas');
+      canvas.width=Math.max(2,Math.round((v.videoWidth||720)*scale/2)*2);
+      canvas.height=Math.max(2,Math.round((v.videoHeight||720)*scale/2)*2);
+      if(!canvas.captureStream){finish(file);return;}
+      var stream=canvas.captureStream(30);
+      try{
+        var AC=window.AudioContext||window.webkitAudioContext;
+        if(AC){var ac=new AC();var src=ac.createMediaElementSource(v);var dest=ac.createMediaStreamDestination();src.connect(dest);dest.stream.getAudioTracks().forEach(function(t){stream.addTrack(t);});}
+      }catch(e){}
+      var rec=makeRecorder(stream,['video/mp4','video/webm;codecs=vp8,opus','video/webm'],{videoBitsPerSecond:800000,audioBitsPerSecond:64000});
+      var chunks=[];var ctx=canvas.getContext('2d');var raf=null;var lastToast=0;
+      toast('جارٍ ضغط الفيديو قبل النشر… بياخد وقت الفيديو نفسه 🎥',9000);
+      function draw(){
+        if(done)return;
+        try{ctx.drawImage(v,0,0,canvas.width,canvas.height);}catch(e){}
+        if(Date.now()-lastToast>15000&&duration>20){lastToast=Date.now();toast('جارٍ ضغط الفيديو… '+fmtDur(v.currentTime)+' / '+fmtDur(duration)+' 🎥',9000);}
+        raf=requestAnimationFrame(draw);
+      }
+      rec.ondataavailable=function(ev){if(ev.data&&ev.data.size)chunks.push(ev.data);};
+      rec.onstop=function(){
+        if(raf)cancelAnimationFrame(raf);
+        var mime=rec.mimeType||'video/webm';
+        finish(new Blob(chunks,{type:mime}));
+      };
+      rec.onerror=function(){finish(file);};
+      v.onended=function(){try{if(rec.state==='recording')rec.stop();}catch(e){finish(file);}};
+      v.onerror=function(){finish(file);};
+      setTimeout(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}finish(file);},(duration+20)*1000);
+      rec.start(1000);draw();
+      var pr=v.play();if(pr&&pr.catch)pr.catch(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}finish(file);});
+    }catch(e){finish(file);}
+  };
+  v.onerror=function(){finish(file);};
+  v.src=url;
+}
 function handleStatusVideo(input){
   var file=input.files&&input.files[0];input.value='';
   if(!file)return;
   if(file.type.indexOf('video/')!==0){toast('اختر ملف فيديو من فضلك');return;}
-  if(file.size>30000000){toast('فيديو الحالة كبير جدًا (الحد الذهبي حوالي 30 ميغابايت)، صوّر بجودة أقل أو فيديو أقصر');return;}
+  if(file.size>120000000){toast('فيديو الحالة كبير جدًا، اختر فيديو أصغر');return;}
   var url=URL.createObjectURL(file);var v=document.createElement('video');
   v.preload='metadata';
   v.onloadedmetadata=function(){
     var dur=v.duration||0;URL.revokeObjectURL(url);
     if(dur>240){toast('فيديو الحالة أطول من 4 دقائق، اختر فيديو أقصر');return;}
-    publishStatusVideo(file,dur);
+    compressStatusVideo(file,dur,function(blob){publishStatusVideo(blob,dur);});
   };
   v.onerror=function(){URL.revokeObjectURL(url);toast('تعذّرت قراءة الفيديو، جرّب فيديو آخر');};
   v.src=url;
