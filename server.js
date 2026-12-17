@@ -1,4 +1,4 @@
-// تطبيق محادثة تجريبي — صُمّم هذا التطبيق على يد أحمد برجاوي
+// تطبيق محادثة تجريبي — الإصدار 5 — صُمّم هذا التطبيق على يد أحمد برجاوي
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -16,6 +16,24 @@ function normPhone(cc, num) {
   let c = String(cc || '+961').replace(/[^0-9]/g, '');
   return '+' + c + n;
 }
+function displayName(name, phone) { const n = String(name || '').trim(); return n || phone || ''; }
+function userDisplayName(u, phone) { return displayName(u && u.name, (u && u.phone) || phone); }
+function ensureContactNames(u) {
+  if (!u) return {};
+  if (!u.contactNames || typeof u.contactNames !== 'object' || Array.isArray(u.contactNames)) u.contactNames = {};
+  return u.contactNames;
+}
+function savedNameFor(viewerPhone, targetPhone) {
+  if (!viewerPhone || !targetPhone || viewerPhone === targetPhone) return '';
+  const v = db.users[viewerPhone];
+  return String((v ? ensureContactNames(v)[targetPhone] : '') || '').trim();
+}
+function nameForViewer(viewerPhone, targetPhone) {
+  const saved = savedNameFor(viewerPhone, targetPhone);
+  if (saved) return saved;
+  return userDisplayName(db.users[targetPhone], targetPhone);
+}
+function pubContactNames(u) { return Object.assign({}, ensureContactNames(u)); }
 function defaultSettings() {
   return {
     about: '',
@@ -71,7 +89,7 @@ function pubUser(u, viewerPhone) {
   const showAvatar = canSee(u, viewer, 'avatar');
   const meUser = db.users[viewer];
   return {
-    name: u.name, phone: u.phone,
+    name: nameForViewer(viewer, u.phone), rawName: String(u.name || '').trim(), savedName: savedNameFor(viewer, u.phone), ownName: userDisplayName(u), phone: u.phone,
     online: showOnline ? onlineReal : false,
     lastSeen: showLast ? (u.lastSeen || 0) : 0,
     avatar: showAvatar ? (u.avatar || '') : '',
@@ -114,14 +132,14 @@ function reactionList(m, me) {
   return Object.keys(counts).map(e => ({ emoji: e, count: counts[e], mine: r[me] === e }));
 }
 function pubMsg(m, me) {
-  return { id: m.id, from: m.from, to: m.to || '', groupId: m.groupId || '', fromName: (db.users[m.from] || {}).name || m.from, fromAvatar: canSee(db.users[m.from], me, 'avatar') ? ((db.users[m.from] || {}).avatar || '') : '', text: m.text || '', type: m.type || 'text', data: m.data || '', mime: m.mime || '', duration: m.duration || 0, at: m.at, mine: m.from === me, status: m.groupId ? 'sent' : msgStatus(m), reactions: reactionList(m, me) };
+  return { id: m.id, from: m.from, to: m.to || '', groupId: m.groupId || '', fromName: nameForViewer(me, m.from), fromAvatar: canSee(db.users[m.from], me, 'avatar') ? ((db.users[m.from] || {}).avatar || '') : '', text: m.text || '', type: m.type || 'text', data: m.data || '', mime: m.mime || '', duration: m.duration || 0, at: m.at, mine: m.from === me, status: m.groupId ? 'sent' : msgStatus(m), reactions: reactionList(m, me) };
 }
 function groupSummary(g, mePhone) {
   const msgs = db.messages.filter(m => m.groupId === g.id);
   const last = msgs.length ? msgs[msgs.length - 1] : null;
   const unread = msgs.filter(m => m.from !== mePhone && !(m.readBy && m.readBy[mePhone])).length;
-  const typingNames = g.members.filter(p => p !== mePhone && db.typing[p + '>group:' + g.id] && Date.now() - db.typing[p + '>group:' + g.id] < 4000).map(p => (db.users[p] || {}).name || p);
-  return { id: g.id, name: g.name, members: g.members, memberNames: g.members.map(p => (db.users[p] || {}).name || p), memberDetails: g.members.map(p => { const u = db.users[p] || {}; return { phone: p, name: u.name || p, avatar: canSee(u, mePhone, 'avatar') ? (u.avatar || '') : '' }; }), createdBy: g.createdBy, at: g.at, unread: unread, lastText: last ? previewText(last) : '', lastAt: last ? last.at : g.at, lastMine: last ? last.from === mePhone : false, lastFromName: last ? ((db.users[last.from] || {}).name || '') : '', typingNames: typingNames };
+  const typingNames = g.members.filter(p => p !== mePhone && db.typing[p + '>group:' + g.id] && Date.now() - db.typing[p + '>group:' + g.id] < 4000).map(p => nameForViewer(mePhone, p));
+  return { id: g.id, name: g.name, members: g.members, memberNames: g.members.map(p => nameForViewer(mePhone, p)), memberDetails: g.members.map(p => { const u = db.users[p] || {}; return { phone: p, name: nameForViewer(mePhone, p), savedName: savedNameFor(mePhone, p), ownName: userDisplayName(u, p), avatar: canSee(u, mePhone, 'avatar') ? (u.avatar || '') : '' }; }), createdBy: g.createdBy, at: g.at, unread: unread, lastText: last ? previewText(last) : '', lastAt: last ? last.at : g.at, lastMine: last ? last.from === mePhone : false, lastFromName: last ? nameForViewer(mePhone, last.from) : '', typingNames: typingNames };
 }
 function myGroups(mePhone) {
   return db.groups.filter(g => g.members.indexOf(mePhone) >= 0).map(g => groupSummary(g, mePhone)).sort((a, b) => b.lastAt - a.lastAt);
@@ -153,15 +171,15 @@ function badgesFor(me) {
 }
 function pubStatus(x, viewerPhone) {
   const u = db.users[x.from] || {};
-  return { id: x.id, from: x.from, name: u.name || x.from, avatar: canSee(u, viewerPhone || x.from, 'avatar') ? (u.avatar || '') : '', type: x.type || 'text', text: x.text || '', data: x.data || '', mime: x.mime || '', duration: x.duration || 0, at: x.at, expiresAt: x.at + 86400000 };
+  return { id: x.id, from: x.from, name: nameForViewer(viewerPhone || x.from, x.from), savedName: savedNameFor(viewerPhone, x.from), ownName: userDisplayName(u, x.from), avatar: canSee(u, viewerPhone || x.from, 'avatar') ? (u.avatar || '') : '', type: x.type || 'text', text: x.text || '', data: x.data || '', mime: x.mime || '', duration: x.duration || 0, at: x.at, expiresAt: x.at + 86400000 };
 }
 function gcMemberDetail(phone, viewerPhone) {
   const u = db.users[phone] || {};
-  return { phone: phone, name: u.name || phone, avatar: canSee(u, viewerPhone || phone, 'avatar') ? (u.avatar || '') : '' };
+  return { phone: phone, name: nameForViewer(viewerPhone || phone, phone), savedName: savedNameFor(viewerPhone, phone), ownName: userDisplayName(u, phone), avatar: canSee(u, viewerPhone || phone, 'avatar') ? (u.avatar || '') : '' };
 }
 function pubGroupCall(c, mePhone) {
   return {
-    id: c.id, host: c.host, hostName: (db.users[c.host] || {}).name || c.host, hostAvatar: canSee(db.users[c.host], mePhone, 'avatar') ? ((db.users[c.host] || {}).avatar || '') : '',
+    id: c.id, host: c.host, hostName: nameForViewer(mePhone, c.host), hostAvatar: canSee(db.users[c.host], mePhone, 'avatar') ? ((db.users[c.host] || {}).avatar || '') : '',
     type: c.type, status: c.status, at: c.at, title: c.title || '',
     members: c.members.map(ph => gcMemberDetail(ph, mePhone)),
     joined: Object.keys(c.joined || {}).filter(ph => !(c.left && c.left[ph])),
@@ -196,16 +214,15 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ name: 'Berjawi App', short_name: 'Berjawi App', display: 'standalone', start_url: '/', background_color: '#ffffff', theme_color: '#075e54', icons: [{src:'/icon-192.png',sizes:'192x192',type:'image/png',purpose:'any'},{src:'/icon-512.png',sizes:'512x512',type:'image/png',purpose:'any'},{src:'/icon-maskable-512.png',sizes:'512x512',type:'image/png',purpose:'maskable'}] }));
   }
   if (p === '/api/register' && req.method === 'POST') return readBody(req, b => {
-    const name = String(b.name || '').trim();
+    const name = String(b.name || '').trim().slice(0, 60);
     const phone = normPhone(b.cc, b.phone);
     const pin = String(b.pin || '');
-    if (!name) return sendJson(res, 400, { error: 'اكتب اسمك أولًا' });
     if (phone.length < 8) return sendJson(res, 400, { error: 'اكتب رقم هاتف صحيح' });
     if (!/^[0-9]{4}$/.test(pin)) return sendJson(res, 400, { error: 'الرمز السري لازم يكون 4 أرقام' });
     if (db.users[phone]) return sendJson(res, 400, { error: 'هذا الرقم مسجّل أصلًا، سجّل دخولك' });
-    const user = { name, phone, pinHash: hashPin(phone, pin), token: crypto.randomBytes(24).toString('hex'), lastSeen: Date.now(), createdAt: Date.now(), settings: defaultSettings() };
+    const user = { name, phone, pinHash: hashPin(phone, pin), token: crypto.randomBytes(24).toString('hex'), lastSeen: Date.now(), createdAt: Date.now(), settings: defaultSettings(), contactNames: {} };
     db.users[phone] = user; save();
-    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user) });
+    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user) });
   });
   if (p === '/api/login' && req.method === 'POST') return readBody(req, b => {
     const phone = normPhone(b.cc, b.phone);
@@ -213,12 +230,12 @@ const server = http.createServer((req, res) => {
     if (!user) return sendJson(res, 400, { error: 'هذا الرقم غير مسجّل بعد، اعمل حساب جديد' });
     if (user.pinHash !== hashPin(phone, String(b.pin || ''))) return sendJson(res, 400, { error: 'الرمز السري غلط' });
     user.token = crypto.randomBytes(24).toString('hex'); user.lastSeen = Date.now(); save();
-    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user) });
+    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user) });
   });
   const me = auth(req);
   if (p.indexOf('/api/') === 0 && !me) return sendJson(res, 401, { error: 'سجّل دخولك أولًا' });
   if (me) { me.lastSeen = Date.now(); }
-  if (p === '/api/me') return sendJson(res, 200, { user: pubUser(me, me.phone), settings: pubSettings(me) });
+  if (p === '/api/me') return sendJson(res, 200, { user: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me) });
   if (p === '/api/ping') { save(); return sendJson(res, 200, { ok: true }); }
   if (p === '/api/contacts') {
     const list = Object.values(db.users).filter(x => x.phone !== me.phone).map(x => {
@@ -235,7 +252,7 @@ const server = http.createServer((req, res) => {
     });
     list.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     save();
-    return sendJson(res, 200, { contacts: list, groups: myGroups(me.phone), me: pubUser(me, me.phone), settings: pubSettings(me), badges: badgesFor(me) });
+    return sendJson(res, 200, { contacts: list, groups: myGroups(me.phone), me: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), badges: badgesFor(me) });
   }
   if (p === '/api/messages' && req.method === 'GET') {
     const groupId = u.searchParams.get('group') || '';
@@ -306,7 +323,7 @@ const server = http.createServer((req, res) => {
     const c = db.calls.filter(x => x.to === me.phone && x.status === 'ringing' && Date.now() - x.at < 60000 && !eitherBlocked(me.phone, x.from)).pop();
     if (!c) return sendJson(res, 200, { call: null });
     const caller = db.users[c.from];
-    return sendJson(res, 200, { call: { id: c.id, from: c.from, type: c.type, offer: c.offer, callerName: caller ? caller.name : c.from } });
+    return sendJson(res, 200, { call: { id: c.id, from: c.from, type: c.type, offer: c.offer, callerName: nameForViewer(me.phone, c.from) } });
   }
   if (p === '/api/call/answer' && req.method === 'POST') return readBody(req, b => {
     const c = db.calls.find(x => x.id === b.id && x.to === me.phone);
@@ -400,7 +417,7 @@ const server = http.createServer((req, res) => {
     expireCalls();
     const list = db.callLogs.filter(x => x.from === me.phone || x.to === me.phone).map(x => {
       const peer = x.from === me.phone ? x.to : x.from;
-      return { id: x.id, peer: peer, peerName: x.title || (db.users[peer] || {}).name || peer, peerAvatar: canSee(db.users[peer], me.phone, 'avatar') ? ((db.users[peer] || {}).avatar || '') : '', group: !!x.group, direction: x.from === me.phone ? 'outgoing' : 'incoming', type: x.type, status: x.status, at: x.at, durationSec: x.durationSec || 0 };
+      return { id: x.id, peer: peer, peerName: x.title || nameForViewer(me.phone, peer), peerAvatar: canSee(db.users[peer], me.phone, 'avatar') ? ((db.users[peer] || {}).avatar || '') : '', group: !!x.group, direction: x.from === me.phone ? 'outgoing' : 'incoming', type: x.type, status: x.status, at: x.at, durationSec: x.durationSec || 0 };
     }).sort((a, b) => b.at - a.at).slice(0, 100);
     return sendJson(res, 200, { calls: list, badges: badgesFor(me) });
   }
@@ -410,11 +427,23 @@ const server = http.createServer((req, res) => {
     save();
     sendJson(res, 200, { ok: true, badges: badgesFor(me) });
   });
-  if (p === '/api/summary') return sendJson(res, 200, { me: pubUser(me, me.phone), settings: pubSettings(me), badges: badgesFor(me) });
+  if (p === '/api/summary') return sendJson(res, 200, { me: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), badges: badgesFor(me) });
+  if (p === '/api/contact-names' && req.method === 'GET') {
+    return sendJson(res, 200, { contactNames: pubContactNames(me) });
+  }
+  if (p === '/api/contact-name' && req.method === 'POST') return readBody(req, b => {
+    const phone = String(b.phone || '');
+    if (!db.users[phone]) return sendJson(res, 400, { error: 'هذا الشخص غير مسجّل بعد' });
+    if (phone === me.phone) return sendJson(res, 400, { error: 'لا يمكنك حفظ اسم لنفسك، غيّر اسمك من الملف الشخصي' });
+    const name = String(b.name || '').trim().slice(0, 60);
+    const map = ensureContactNames(me);
+    if (name) map[phone] = name; else delete map[phone];
+    save();
+    sendJson(res, 200, { ok: true, phone: phone, name: nameForViewer(me.phone, phone), savedName: savedNameFor(me.phone, phone), contactNames: pubContactNames(me) });
+  });
   if (p === '/api/profile' && req.method === 'POST') return readBody(req, b => {
     if (b.name !== undefined) {
       const name = String(b.name || '').trim().slice(0, 60);
-      if (!name) return sendJson(res, 400, { error: 'اكتب اسمك أولًا' });
       me.name = name;
     }
     if (b.avatar !== undefined) {
@@ -429,8 +458,8 @@ const server = http.createServer((req, res) => {
   });
   if (p === '/api/settings' && req.method === 'GET') {
     const st = pubSettings(me);
-    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: u.name, avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
-    return sendJson(res, 200, { settings: st, user: pubUser(me, me.phone), blocked: blockedList });
+    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: nameForViewer(me.phone, ph), savedName: savedNameFor(me.phone, ph), ownName: userDisplayName(u, ph), avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
+    return sendJson(res, 200, { settings: st, user: pubUser(me, me.phone), blocked: blockedList, contactNames: pubContactNames(me) });
   }
   if (p === '/api/settings' && req.method === 'POST') return readBody(req, b => {
     const st = ensureSettings(me);
@@ -451,8 +480,8 @@ const server = http.createServer((req, res) => {
     if (b.appearance && ['light', 'dark', 'system'].indexOf(b.appearance.theme) >= 0) st.appearance.theme = b.appearance.theme;
     if (b.language !== undefined) st.language = String(b.language || 'ar').slice(0, 10);
     save();
-    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: u.name, avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
-    sendJson(res, 200, { settings: pubSettings(me), user: pubUser(me, me.phone), blocked: blockedList });
+    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: nameForViewer(me.phone, ph), savedName: savedNameFor(me.phone, ph), ownName: userDisplayName(u, ph), avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
+    sendJson(res, 200, { settings: pubSettings(me), user: pubUser(me, me.phone), blocked: blockedList, contactNames: pubContactNames(me) });
   });
   if (p === '/api/block' && req.method === 'POST') return readBody(req, b => {
     const phone = String(b.phone || '');
@@ -463,7 +492,7 @@ const server = http.createServer((req, res) => {
     if (wantBlock && st.blocked.indexOf(phone) < 0) st.blocked.push(phone);
     if (!wantBlock) st.blocked = st.blocked.filter(x => x !== phone);
     save();
-    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: u.name, avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
+    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: nameForViewer(me.phone, ph), savedName: savedNameFor(me.phone, ph), ownName: userDisplayName(u, ph), avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
     sendJson(res, 200, { ok: true, blocked: wantBlock, settings: pubSettings(me), blockedList: blockedList });
   });
   if (p === '/api/account/change-pin' && req.method === 'POST') return readBody(req, b => {
@@ -486,6 +515,7 @@ const server = http.createServer((req, res) => {
     db.groups.forEach(g => { g.members = g.members.filter(ph => ph !== phone); });
     db.groups = db.groups.filter(g => g.members.length > 0);
     Object.keys(db.typing).forEach(k => { if (k.indexOf(phone + '>') === 0) delete db.typing[k]; });
+    Object.values(db.users).forEach(u => { delete ensureContactNames(u)[phone]; });
     save();
     sendJson(res, 200, { ok: true, deleted: true });
   });
@@ -580,7 +610,7 @@ server.listen(PORT, () => console.log('chat app on ' + PORT));
 const PAGE = `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Berjawi App — نسخة تجريبية</title>
+<title>Berjawi App — الإصدار 5 (نسخة تجريبية)</title>
 <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Berjawi App"><meta name="theme-color" content="#075e54">
 <style>
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -749,6 +779,15 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 .setrow .sub2{color:#667781;font-size:13px;font-weight:400;margin-top:2px;line-height:1.6}
 .setrow select{padding:11px 10px;border:1.5px solid #d9dee2;border-radius:12px;font-size:15px;background:#fff;font-family:inherit;max-width:46%}
 .setrow input[type=checkbox]{width:26px;height:26px;accent-color:#25d366;flex:none}
+.mediabtns{display:flex;gap:9px;flex-wrap:wrap;margin:10px 0}
+.mediabtns button{flex:1;min-width:138px;padding:13px 8px;border-radius:13px;background:#e7f8ee;color:#075e54;font-weight:800;font-size:15px}
+.mediabtns button:active{background:#c9f2d8}
+.permline{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f0f2f5;font-weight:700}
+.permline .permval{margin-inline-start:auto;font-weight:800}
+.mediasel{width:100%;padding:12px;border:1.5px solid #d9dee2;border-radius:12px;font-size:15px;background:#fff;font-family:inherit}
+#camPreview{width:100%;max-height:320px;object-fit:cover;border-radius:14px;background:#000;display:none;margin-top:10px}
+#micLevelWrap{height:18px;background:#f0f2f5;border-radius:10px;overflow:hidden;margin-top:10px}
+#micLevelBar{height:100%;width:0;background:linear-gradient(90deg,#25d366,#ffc107,#e53935);transition:width .08s}
 body.dark{background:#0b141a;color:#e9edef}
 body.dark .wrap,body.dark .contact,body.dark .setsec,body.dark .sheetbox,body.dark #tabbar,body.dark .ccitem{background:#111b21;color:#e9edef}
 body.dark .contact{border-bottom-color:#222d34}
@@ -766,21 +805,24 @@ body.dark .statusbtns button{background:#1f2c34;color:#25d366}
 body.dark .empty,body.dark .credit,body.dark .setsec .hint,body.dark .setrow .sub2{color:#8696a0}
 body.dark #emojirrow{background:#111b21}
 body.dark .memberitem{border-bottom-color:#222d34}
+body.dark .mediabtns button{background:#1f2c34;color:#25d366}
+body.dark .mediasel{background:#1f2c34;color:#e9edef;border-color:#2a3942}
+body.dark .permline{border-bottom-color:#222d34}
+body.dark #micLevelWrap{background:#1f2c34}
 </style></head><body>
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
 <div id="authview">
-<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>Berjawi App</h1><span class="sub">نسخة تجريبية</span></div>
+<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>Berjawi App</h1><span class="sub">الإصدار 5 — نسخة تجريبية</span></div>
 <div class="login">
 <img src="/icon-192.png" alt="Berjawi App" style="width:96px;height:96px;border-radius:24px;display:block;margin:18px auto 8px"><h2>أهلًا بك في Berjawi App — برجاوي</h2>
-<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — نسخة تجريبية</p>
+<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 5<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
 <div class="tabs"><button type="button" id="tabNew" class="on" onclick="setTab(1)">حساب جديد</button><button type="button" id="tabLogin" onclick="setTab(0)">تسجيل دخول</button></div>
-<div id="nameRow"><label>الاسم</label><input class="field" id="inName" placeholder="مثال: علي"></div>
 <label>رقم الهاتف</label>
 <div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc()">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
 <label>رمز سري من 4 أرقام</label><input class="field" id="inPin" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
 <button type="button" class="bigbtn" id="authBtn" onclick="doAuth()">إنشاء الحساب</button>
-<div class="credit">صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
+<div class="credit">Berjawi App — الإصدار 5<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
 </div></div>
 <div id="homeview" class="hidden">
 <div class="hdr"><img src="/icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1;min-width:0"><h1 style="font-size:19px">Berjawi App</h1><div class="sub" id="myInfo"></div></div><div class="avatar" id="myAvatar" style="width:40px;height:40px;font-size:17px">؟</div></div>
@@ -820,10 +862,38 @@ body.dark .memberitem{border-bottom-color:#222d34}
 <div id="profAbout" style="color:#667781;margin-top:4px"></div>
 </div>
 <div class="setsec"><h3>👤 الملف الشخصي</h3>
-<label>الاسم</label><input class="field" id="profNameIn" placeholder="اسمك">
+<label>الاسم (اختياري)</label><input class="field" id="profNameIn" placeholder="اتركه فارغًا ليظهر رقم هاتفك بدل الاسم">
+<div class="hint">إذا تركت الاسم فارغًا، سيظهر رقم هاتفك للآخرين بدل الاسم.</div>
 <label>نبذة عني (تظهر للآخرين حسب الخصوصية)</label><input class="field" id="profAboutIn" maxlength="140" placeholder="مثال: الحمد لله 🌿">
 <button type="button" class="bigbtn" style="padding:14px" onclick="saveProfile()">حفظ الملف الشخصي</button>
 <button type="button" class="bigbtn grey" style="padding:14px;margin-top:12px" onclick="switchTab('status')">📸 حالتي</button>
+</div>
+<div class="setsec" id="camMicSec"><h3>🎥 إعدادات الكاميرا والميكروفون</h3>
+<div class="hint">من هنا تقدر تسمح بالميكروفون أو الكاميرا كل واحد لوحده، وتجرّبهم، وتختار الجهاز اللي بدك ياه للمكالمات والرسائل الصوتية وتصوير الحالة.</div>
+<div class="permline"><span>🎤 إذن الميكروفون</span><span class="permval" id="permMicStatus">جارٍ التحقق…</span></div>
+<div class="permline"><span>🎥 إذن الكاميرا</span><span class="permval" id="permCamStatus">جارٍ التحقق…</span></div>
+<div class="mediabtns"><button type="button" onclick="requestSinglePermission('mic')">🎤 السماح بالميكروفون</button><button type="button" onclick="requestSinglePermission('cam')">🎥 السماح بالكاميرا</button></div>
+<div class="mediabtns"><button type="button" onclick="refreshPermStatus();toast('تم تحديث حالة الأذونات ↻')">↻ حاول من جديد — تحديث حالة الأذونات</button></div>
+<div class="hint" id="permGuide" style="font-size:14px;color:inherit"></div>
+<div class="hint" style="font-size:14px;color:inherit">
+<b>إذا ضلّ الإذن محظورًا، في طبقتين لازم تفعّلهم الاثنين:</b><br>
+<b>1) إذن الموقع لهذا الرابط:</b> إذا فتحت التطبيق من Chrome، اضغط على أيقونة القفل 🔒 جنب الرابط فوق ← الأذونات ← فعّل الميكروفون والكاميرا لهذا الموقع. إذا كان محظورًا هنا، المتصفح ما رح يطلب الإذن من جديد حتى تفعّله من هناك.<br>
+<b>2) إذن تطبيق الهاتف:</b> من إعدادات الهاتف ← التطبيقات ← Chrome (أو Berjawi App إذا مثبت عندك) ← الأذونات ← فعّل الميكروفون والكاميرا.<br>
+بعد ما تفعّلهم، ارجع لهون واضغط «حاول من جديد» ثم زر السماح.
+</div>
+<label>🎤 الميكروفون المستخدم</label>
+<select class="mediasel" id="micDeviceSel" onchange="saveMediaPrefsFromUI()"><option value="">الافتراضي (حسب الهاتف)</option></select>
+<label>🎥 الكاميرا المستخدمة</label>
+<select class="mediasel" id="camDeviceSel" onchange="saveMediaPrefsFromUI()"><option value="">الافتراضية (حسب الهاتف)</option></select>
+<div class="hint">أسماء الأجهزة بتظهر بعد ما تسمح بالإذن. اختيارك بينحفظ على هذا الهاتف وبيُستخدم في المكالمات الفردية والجماعية والرسائل الصوتية وتصوير فيديو الحالة.</div>
+<div class="setrow"><div class="lab">إلغاء الصدى (echoCancellation)<div class="sub2">يخفف صدى صوتك عند الطرف الثاني</div></div><input type="checkbox" id="echoCancel" onchange="saveMediaPrefsFromUI()"></div>
+<div class="setrow"><div class="lab">تقليل الضوضاء (noiseSuppression)<div class="sub2">يخفف أصوات الخلفية حولك</div></div><input type="checkbox" id="noiseSuppress" onchange="saveMediaPrefsFromUI()"></div>
+<label>تجربة الكاميرا والميكروفون</label>
+<div class="mediabtns"><button type="button" id="camPreviewBtn" onclick="toggleCamPreview()">🎥 بدء معاينة الكاميرا</button><button type="button" id="micTestBtn" onclick="toggleMicTest()">🎤 بدء تجربة الميكروفون</button></div>
+<video id="camPreview" autoplay playsinline muted></video>
+<div id="micLevelWrap"><div id="micLevelBar"></div></div>
+<div class="hint" id="micLevelText">مستوى صوت الميكروفون: —</div>
+<div class="hint" id="mediaTestStatus" style="font-size:14px;color:inherit"></div>
 </div>
 <div class="setsec"><h3>🔒 الخصوصية</h3>
 <div class="hint">«جهات الاتصال» تعني من تبادلت معهم رسائل أو تشاركهم مجموعة.</div>
@@ -860,7 +930,7 @@ body.dark .memberitem{border-bottom-color:#222d34}
 <div class="setsec"><h3>❓ المساعدة</h3>
 <div class="hint" style="font-size:15px;color:inherit">
 • <b>الرسالة الصوتية:</b> اضغط مطولًا على 🎤 وتكلم ثم اتركه للإرسال، أو انقر مرة للتسجيل وانقر ⏹ للإرسال.<br>
-• <b>إذا ما اشتغل الميكروفون أو الكاميرا:</b> اسمح بالإذن من إعدادات الهاتف ← التطبيقات ← Berjawi App ← الأذونات، وفعّل الميكروفون والكاميرا.<br>
+• <b>إذا ما اشتغل الميكروفون أو الكاميرا:</b> روح على «الإعدادات ← إعدادات الكاميرا والميكروفون» تحت، وجرّب أزرار السماح والمعاينة هناك. وتذكّر إنو في طبقتين للإذن: إذن الموقع لهذا الرابط من المتصفح، وإذن تطبيق الهاتف (Chrome أو Berjawi App) من إعدادات الهاتف ← التطبيقات ← الأذونات.<br>
 • <b>المكالمات</b> تحتاج إنترنت ورابطًا آمنًا HTTPS، والطرف الثاني لازم يكون مسجّلًا بنفس الرابط.<br>
 • <b>الحظر:</b> افتح محادثة الشخص واضغط ⋮ فوق ← حظر.<br>
 • النسخة تجريبية: الحسابات ممكن تنمسح عند تحديث الخادم المجاني، سجّل من جديد بنفس رقمك.
@@ -868,14 +938,15 @@ body.dark .memberitem{border-bottom-color:#222d34}
 </div>
 <div class="setsec"><h3>ℹ️ حول التطبيق</h3>
 <div class="hint" style="font-size:15px;color:inherit;text-align:center">
-<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 4 (تجريبي)<br>
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 5 (تجريبي)<br>
 محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
+التسجيل برقم الهاتف فقط، مع إعدادات كاميرا وميكروفون داخل التطبيق<br>
 صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
 </div>
 <button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
-<div class="credit">صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+<div class="credit">Berjawi App — الإصدار 5<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
 <div id="tabbar">
 <button type="button" class="tabbtn on" id="tabbtn-chats" onclick="switchTab('chats')"><span class="tabbadge" id="badge-chats"></span><span class="ic">💬</span>المحادثات</button>
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
@@ -885,7 +956,7 @@ body.dark .memberitem{border-bottom-color:#222d34}
 </div>
 </div>
 <div id="chatview" class="hidden">
-<div class="hdr"><button type="button" class="backbtn" onclick="closeChat()">→</button><div class="avatar" id="chatAvatar">؟</div><div style="flex:1;min-width:0"><div id="chatName" style="font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="sub" id="chatStatus" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div></div>
+<div class="hdr"><button type="button" class="backbtn" onclick="closeChat()">→</button><div class="avatar" id="chatAvatar" onclick="headerNameTap()" title="حفظ الاسم" style="cursor:pointer">؟</div><div style="flex:1;min-width:0;cursor:pointer" onclick="headerNameTap()" title="حفظ الاسم"><div id="chatName" style="font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="sub" id="chatStatus" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div></div>
 <span id="hdrCallBtns"><button type="button" class="iconbtn" onclick="startCall('video')" title="مكالمة فيديو">🎥</button><button type="button" class="iconbtn" onclick="startCall('voice')" title="مكالمة صوتية">📞</button><button type="button" class="iconbtn" onclick="openChatMenu()" title="خيارات المحادثة">⋮</button></span></div>
 <div class="chatbg" id="msgs"></div>
 <div id="recbar"><span>🔴 جارٍ التسجيل <span id="recTimer">0:00</span> — اترك الزر للإرسال أو انقر ⏹</span><button type="button" onclick="stopRecord(true)" style="margin-inline-start:auto">إرسال ✓</button><button type="button" onclick="stopRecord(false)">إلغاء ✕</button></div>
@@ -900,6 +971,7 @@ body.dark .memberitem{border-bottom-color:#222d34}
 <input type="file" id="imgFile" accept="image/*" class="hidden" onchange="handleImage(this)">
 </div>
 </div>
+<div class="sheet" id="savenamesheet" onclick="if(event.target===this)closeSaveName()"><div class="sheetbox"><h3>💾 حفظ الاسم</h3><div id="saveNameHint" style="color:#667781;line-height:1.8;margin-bottom:8px"></div><input type="text" id="saveNameIn" maxlength="60" placeholder="الاسم اللي بدك تشوفه أنت بس… مثال: أبو علي"><div style="color:#667781;margin-top:8px;line-height:1.8;font-size:14px">هذا الاسم بيظهر عندك أنت بس، وما بيغيّر اسم الشخص عند غيرك. إذا مسحته، بيرجع يظهر اسمه اللي حاطه هو بنفسه أو رقم هاتفه.</div><button type="button" class="bigbtn" onclick="submitSaveName(false)">💾 حفظ الاسم</button><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="submitSaveName(true)">مسح الاسم المحفوظ</button><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="closeSaveName()">إلغاء</button></div></div>
 <div class="sheet" id="chatmenusheet" onclick="if(event.target===this)closeChatMenu()"><div class="sheetbox"><h3 id="chatMenuTitle">خيارات المحادثة</h3><div id="chatMenuBody"></div><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="closeChatMenu()">إلغاء</button></div></div>
 <div class="sheet" id="ccsheet" onclick="if(event.target===this)closeCc()"><div class="sheetbox"><h3>اختر البلد</h3><input type="text" id="ccSearch" placeholder="ابحث عن بلد… مثال: ألمانيا أو 49" oninput="renderCc()"><div class="cclist" id="ccList"></div></div></div>
 <div class="sheet" id="groupsheet" onclick="if(event.target===this)closeGroupSheet()"><div class="sheetbox"><h3>مجموعة جديدة 👥</h3><input type="text" id="groupNameIn" placeholder="اسم المجموعة… مثال: العائلة"><label>اختر الأعضاء</label><div id="groupMembers"></div><button type="button" class="bigbtn" onclick="createGroup()">إنشاء المجموعة</button><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="closeGroupSheet()">إلغاء</button></div></div>
@@ -921,12 +993,15 @@ body.dark .memberitem{border-bottom-color:#222d34}
 window.onerror=function(m){var e=document.getElementById('errbar');e.style.display='block';e.textContent='حدث خطأ، حدّث الصفحة وحاول مرة أخرى';};
 var COUNTRIES=[['لبنان','+961','🇱🇧'],['ألمانيا','+49','🇩🇪'],['سوريا','+963','🇸🇾'],['فلسطين','+970','🇵🇸'],['الأردن','+962','🇯🇴'],['مصر','+20','🇪🇬'],['السعودية','+966','🇸🇦'],['الإمارات','+971','🇦🇪'],['قطر','+974','🇶🇦'],['الكويت','+965','🇰🇼'],['العراق','+964','🇮🇶'],['تركيا','+90','🇹🇷'],['فرنسا','+33','🇫🇷'],['بريطانيا','+44','🇬🇧'],['أمريكا','+1','🇺🇸'],['كندا','+1','🇨🇦'],['أستراليا','+61','🇦🇺'],['السويد','+46','🇸🇪'],['هولندا','+31','🇳🇱'],['بلجيكا','+32','🇧🇪'],['النمسا','+43','🇦🇹'],['سويسرا','+41','🇨🇭'],['إيطاليا','+39','🇮🇹'],['إسبانيا','+34','🇪🇸'],['اليونان','+30','🇬🇷'],['المغرب','+212','🇲🇦'],['الجزائر','+213','🇩🇿'],['تونس','+216','🇹🇳'],['ليبيا','+218','🇱🇾'],['اليمن','+967','🇾🇪'],['عُمان','+968','🇴🇲'],['البحرين','+973','🇧🇭'],['السودان','+249','🇸🇩'],['البرازيل','+55','🇧🇷'],['اليابان','+81','🇯🇵'],['الصين','+86','🇨🇳'],['الهند','+91','🇮🇳'],['روسيا','+7','🇷🇺'],['أوكرانيا','+380','🇺🇦'],['بولندا','+48','🇵🇱']];
 var EMOJIS=['😀','😂','🤣','😊','😍','😘','😎','🤔','😢','😭','😮','😴','🥰','😇','🙏','👍','👎','👏','🙌','💪','❤️','💚','🔥','🎉','🌹','🌿','☀️','⭐','✅','💯','🇱🇧','☕','🍰','🎂','🚗','✈️','🏠','📞','💬','👋'];
-var mySettings=null,blockedUsers=[],chatBlocked=false,lastChatBadge=0;
+var mySettings=null,blockedUsers=[],chatBlocked=false,lastChatBadge=0,contactNames={},saveNamePhone='';
 var token='',me=null,isNew=1,cc='+961',contacts=[],groups=[],chatWith=null,chatName='',chatGroup=null,chatGroupName='',lastTypingSent=0,currentTab='chats',callHistory=[],statusData={mine:[],others:[]},lastMsgs=[],reactMsgId=null,badges={chats:0,calls:0,status:0};
 try{token=localStorage.getItem('chatToken')||'';}catch(e){}
 function $(id){return document.getElementById(id);}
 function esc(s){return String(s||'').split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split('"').join('&quot;');}
-function avatarInner(name,avatar){return avatar?'<img src="'+avatar+'" alt="">':esc((name||'؟').charAt(0));}
+function dispName(name,phone){var saved=phone?contactNames[phone]:'';if(saved)return saved;var n=String(name||'').trim();return n||phone||'؟';}
+function applyContactNames(j){if(j&&j.contactNames&&typeof j.contactNames==='object')contactNames=j.contactNames;}
+function avatarInitial(name){var n=String(name||'').trim();if(!n)return '👤';var c=n.charAt(0);if(c==='+'||(c>='0'&&c<='9'))return '👤';return c;}
+function avatarInner(name,avatar){return avatar?'<img src="'+avatar+'" alt="">':esc(avatarInitial(name));}
 function avatarHtml(name,avatar,extra,online){
   var h='<div class="avatar'+(extra?' '+extra:'')+'">'+avatarInner(name,avatar);
   if(online!==undefined&&online!==null)h+='<span class="dot'+(online?'':' off')+'"></span>';
@@ -939,7 +1014,7 @@ function api(path,method,body){
   if(body)opt.body=JSON.stringify(body);
   return fetch(path,opt).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'حدث خطأ');return j;});}).catch(function(e){throw new Error(e.message&&e.message!=='Failed to fetch'?e.message:'تعذّر الاتصال بالخادم، انتظر لحظة وحاول من جديد');});
 }
-function setTab(n){isNew=n;$('tabNew').className=n?'on':'';$('tabLogin').className=n?'':'on';$('nameRow').className=n?'':'hidden';$('authBtn').textContent=n?'إنشاء الحساب':'تسجيل الدخول';}
+function setTab(n){isNew=n;$('tabNew').className=n?'on':'';$('tabLogin').className=n?'':'on';$('authBtn').textContent=n?'إنشاء الحساب':'تسجيل الدخول';}
 function openCc(){$('ccsheet').className='sheet open';renderCc();}
 function closeCc(){$('ccsheet').className='sheet';}
 function renderCc(){
@@ -953,9 +1028,9 @@ function renderCc(){
 function pickCc(el){cc=el.getAttribute('data-code');$('ccBtn').textContent=el.getAttribute('data-label')+' ▾';closeCc();}
 function doAuth(){
   var btn=$('authBtn');btn.disabled=true;btn.textContent='جارٍ الاتصال… انتظر لحظة';
-  var body={name:$('inName').value.trim(),cc:cc,phone:$('inPhone').value.trim(),pin:$('inPin').value.trim()};
+  var body={cc:cc,phone:$('inPhone').value.trim(),pin:$('inPin').value.trim()};
   api(isNew?'/api/register':'/api/login','POST',body).then(function(j){
-    token=j.token;me=j.user;if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
+    token=j.token;me=j.user;applyContactNames(j);if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
     try{localStorage.setItem('chatToken',token);}catch(e){}
     btn.disabled=false;setTab(isNew);showHome();
   }).catch(function(e){btn.disabled=false;setTab(isNew);toast(e.message);});
@@ -978,7 +1053,7 @@ function beep(){
 }
 function vibrateCall(){
   if(mySettings&&mySettings.notifications&&!mySettings.notifications.vibration)return;
-  beep();vibrateCall();
+  beep();try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
 }
 function renderSettings(){
   if(!mySettings)return;
@@ -1000,7 +1075,7 @@ function renderSettings(){
 function renderBlocked(){
   var h='';
   (blockedUsers||[]).forEach(function(u){
-    h+='<div class="setrow">'+avatarHtml(u.name,u.avatar,'',null)+'<div class="lab">'+esc(u.name)+'<div class="sub2" style="direction:ltr;text-align:right">'+esc(u.phone)+'</div></div>';
+    h+='<div class="setrow">'+avatarHtml(dispName(u.name,u.phone),u.avatar,'',null)+'<div class="lab">'+esc(dispName(u.name,u.phone))+'<div class="sub2" style="direction:ltr;text-align:right">'+esc(u.phone)+'</div></div>';
     h+='<button type="button" class="roundbtn" style="width:auto;padding:0 16px;border-radius:22px;font-weight:800" onclick="unblockUser(\\''+esc(u.phone)+'\\')">إلغاء الحظر</button></div>';
   });
   $('blockedList').innerHTML=h||'<div class="hint">لا يوجد أشخاص محظورون.</div>';
@@ -1008,14 +1083,14 @@ function renderBlocked(){
 function loadSettings(){
   if(!token)return;
   api('/api/settings').then(function(j){
-    mySettings=j.settings;blockedUsers=j.blocked||[];if(j.user)me=j.user;
+    mySettings=j.settings;blockedUsers=j.blocked||[];if(j.user)me=j.user;applyContactNames(j);
     applyTheme(mySettings.appearance&&mySettings.appearance.theme);
     updateMeUI();renderSettings();
   }).catch(function(){});
 }
 function saveSettings(partial,msg){
   return api('/api/settings','POST',partial).then(function(j){
-    mySettings=j.settings;blockedUsers=j.blocked||blockedUsers;if(j.user)me=j.user;
+    mySettings=j.settings;blockedUsers=j.blocked||blockedUsers;if(j.user)me=j.user;applyContactNames(j);
     applyTheme(mySettings.appearance&&mySettings.appearance.theme);
     updateMeUI();renderSettings();
     if(msg)toast(msg);
@@ -1035,6 +1110,7 @@ function unblockUser(phone){
   }).catch(function(e){toast(e.message,8000);});
 }
 function blockUser(phone,name){
+  name=dispName(name,phone);
   if(!confirm('حظر '+name+'؟ لن يقدر يراسلك ولا يتصل فيك.'))return;
   api('/api/block','POST',{phone:phone,blocked:true}).then(function(j){
     blockedUsers=j.blockedList||[];mySettings=j.settings||mySettings;chatBlocked=true;renderSettings();loadHomeData();toast('تم حظر '+name+' 🚫');
@@ -1055,42 +1131,84 @@ function deleteAccount(){
     toast('تم حذف الحساب. مع السلامة 👋',6000);logout();
   }).catch(function(e){toast(e.message,8000);});
 }
+function openSaveName(phone){
+  if(!phone||(me&&phone===me.phone))return;
+  saveNamePhone=phone;
+  var own='';
+  contacts.forEach(function(c){if(c.phone===phone)own=c.ownName||c.name||'';});
+  $('saveNameIn').value=contactNames[phone]||'';
+  $('saveNameHint').textContent='الرقم: '+phone+(own?' • يظهر عندك حاليًا باسم: '+dispName(own,phone):'');
+  $('savenamesheet').className='sheet open';
+  setTimeout(function(){try{$('saveNameIn').focus();}catch(e){}},250);
+}
+function closeSaveName(){$('savenamesheet').className='sheet';saveNamePhone='';}
+function submitSaveName(clear){
+  var phone=saveNamePhone;if(!phone){closeSaveName();return;}
+  var name=clear?'':$('saveNameIn').value.trim();
+  api('/api/contact-name','POST',{phone:phone,name:name}).then(function(j){
+    applyContactNames(j);closeSaveName();
+    toast(name?('تم حفظ الاسم 💾 صار يظهر عندك: '+j.name):'تم مسح الاسم المحفوظ، رجع يظهر اسمه أو رقم هاتفه');
+    if(chatWith===phone){chatName=j.name;$('chatName').textContent=chatName;$('chatAvatar').innerHTML=avatarInner(chatName,contactAvatar(phone));}
+    loadHomeData();loadCalls();loadStatus();
+    if(currentTab==='profile')loadSettings();
+    if(chatWith||chatGroup)loadMsgs(false);
+  }).catch(function(e){toast(e.message,8000);});
+}
+function saveNameContact(btn){
+  var row=btn.parentNode.parentNode;
+  openSaveName(row.getAttribute('data-phone'));
+}
+function headerNameTap(){
+  if(chatGroup){openChatMenu();return;}
+  if(chatWith)openSaveName(chatWith);
+}
+
 function openChatMenu(){
   var h='';
   if(chatGroup){
     $('chatMenuTitle').textContent=chatGroupName||'المجموعة';
     h+='<div class="hint" style="color:#667781;line-height:1.8">مكالمة جماعية مع أعضاء المجموعة:</div>';
     h+='<div class="statusbtns"><button type="button" onclick="closeChatMenu();startCall(\\'voice\\')">📞 صوت</button><button type="button" onclick="closeChatMenu();startCall(\\'video\\')">🎥 فيديو</button></div>';
+    var gg=null;groups.forEach(function(x){if(x.id===chatGroup)gg=x;});
+    if(gg&&gg.memberDetails&&gg.memberDetails.length){
+      h+='<label>أعضاء المجموعة — احفظ اسم أي عضو عندك</label>';
+      gg.memberDetails.forEach(function(m){
+        if(me&&m.phone===me.phone)return;
+        h+='<div class="setrow">'+avatarHtml(dispName(m.name,m.phone),m.avatar,'',null)+'<div class="lab">'+esc(dispName(m.name,m.phone))+'<div class="sub2" style="direction:ltr;text-align:right">'+esc(m.phone)+'</div></div><button type="button" class="roundbtn" style="width:auto;padding:0 14px;border-radius:22px;font-weight:800;font-size:14px" data-phone="'+esc(m.phone)+'" onclick="closeChatMenu();openSaveName(this.getAttribute(\\'data-phone\\'))">💾 حفظ الاسم</button></div>';
+      });
+    }
   }else if(chatWith){
-    $('chatMenuTitle').textContent=chatName||chatWith;
+    $('chatMenuTitle').textContent=dispName(chatName,chatWith);
     var c=null;contacts.forEach(function(x){if(x.phone===chatWith)c=x;});
     if(c&&c.about)h+='<div style="color:#667781;margin-bottom:8px">'+esc(c.about)+'</div>';
     h+='<div style="direction:ltr;text-align:right;color:#667781;margin-bottom:10px">'+esc(chatWith)+'</div>';
+    h+='<button type="button" class="bigbtn grey" style="padding:14px;margin:0 0 12px" onclick="closeChatMenu();openSaveName(chatWith)">💾 حفظ الاسم</button>';
     h+='<div class="statusbtns"><button type="button" onclick="closeChatMenu();startCall(\\'voice\\')">📞 اتصال صوتي</button><button type="button" onclick="closeChatMenu();startCall(\\'video\\')">🎥 اتصال فيديو</button></div>';
     if(chatBlocked||(c&&c.blocked)){
-      h+='<button type="button" class="bigbtn" style="padding:14px" onclick="closeChatMenu();unblockUser(\\''+esc(chatWith)+'\\');chatBlocked=false">إلغاء حظر '+esc(chatName)+'</button>';
+      h+='<button type="button" class="bigbtn" style="padding:14px" onclick="closeChatMenu();unblockUser(\\''+esc(chatWith)+'\\');chatBlocked=false">إلغاء حظر '+esc(dispName(chatName,chatWith))+'</button>';
     }else{
-      h+='<button type="button" class="bigbtn red" style="padding:14px" onclick="closeChatMenu();blockUser(\\''+esc(chatWith)+'\\',\\''+esc(chatName)+'\\')">🚫 حظر '+esc(chatName)+'</button>';
+      h+='<button type="button" class="bigbtn red" style="padding:14px" onclick="closeChatMenu();blockUser(\\''+esc(chatWith)+'\\',\\''+esc(chatName)+'\\')">🚫 حظر '+esc(dispName(chatName,chatWith))+'</button>';
     }
   }
   $('chatMenuBody').innerHTML=h;
   $('chatmenusheet').className='sheet open';
 }
 function closeChatMenu(){$('chatmenusheet').className='sheet';}
-function logout(){token='';me=null;chatWith=null;chatGroup=null;try{localStorage.removeItem('chatToken');}catch(e){}$('homeview').className='hidden';$('chatview').className='hidden';$('authview').className='';}
+function logout(){stopMediaTests();token='';me=null;contactNames={};contacts=[];groups=[];chatWith=null;chatGroup=null;try{localStorage.removeItem('chatToken');}catch(e){}$('homeview').className='hidden';$('chatview').className='hidden';$('authview').className='';}
 function showHome(){
   $('authview').className='hidden';$('chatview').className='hidden';$('homeview').className='';
   updateMeUI();switchTab(currentTab||'chats');loadHomeData();loadSettings();
 }
 function updateMeUI(){
   if(!me)return;
-  $('myAvatar').innerHTML=avatarInner(me.name,me.avatar);
-  $('myInfo').textContent=me.name+' • '+me.phone;
-  $('profAvatar').innerHTML=avatarInner(me.name,me.avatar);
+  var dn=dispName(me.name,me.phone);
+  $('myAvatar').innerHTML=avatarInner(dn,me.avatar);
+  $('myInfo').textContent=(dn===me.phone?me.phone:dn+' • '+me.phone);
+  $('profAvatar').innerHTML=avatarInner(dn,me.avatar);
   $('removeAvatarBtn').style.display=me.avatar?'':'none';
-  $('profName').textContent=me.name;
+  $('profName').textContent=dn;
   $('profPhone').textContent=me.phone;
-  if(document.activeElement!==$('profNameIn'))$('profNameIn').value=me.name;
+  if(document.activeElement!==$('profNameIn'))$('profNameIn').value=(me.rawName!==undefined?me.rawName:(me.name===me.phone?'':(me.name||'')));
   $('accPhone').textContent=me.phone;
   if(mySettings){$('profAbout').textContent=mySettings.about||'';if(document.activeElement!==$('profAboutIn'))$('profAboutIn').value=mySettings.about||'';}
 }
@@ -1137,13 +1255,14 @@ function switchTab(name){
   if(name==='calls'){loadCalls();api('/api/seen','POST',{what:'calls'}).then(function(j){setBadges(j.badges);}).catch(function(){});}
   if(name==='status'){loadStatus();api('/api/seen','POST',{what:'status'}).then(function(j){setBadges(j.badges);}).catch(function(){});}
   if(name==='chats'||name==='contacts')loadHomeData();
-  if(name==='profile'){updateMeUI();loadSettings();}
+  if(name!=='profile')stopMediaTests();
+  if(name==='profile'){updateMeUI();loadSettings();initMediaSettings();refreshPermStatus();}
   window.scrollTo(0,0);
 }
 function loadHomeData(){
   if(!token)return;
   api('/api/contacts').then(function(j){
-    contacts=j.contacts||[];groups=j.groups||[];me=j.me;
+    contacts=j.contacts||[];groups=j.groups||[];me=j.me;applyContactNames(j);
     if(j.settings&&!mySettings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
     if(j.badges&&j.badges.chats>lastChatBadge&&lastChatBadge>=0&&token)beep();
     if(j.badges)lastChatBadge=j.badges.chats||0;
@@ -1159,7 +1278,7 @@ function renderChats(){
   items.forEach(function(it){
     if(it.kind==='group'){
       var g=it.g;
-      if(q&&g.name.indexOf(q)<0)return;
+      if(q&&g.name.indexOf(q)<0&&(g.memberNames||[]).join(' ').indexOf(q)<0)return;
       h+='<div class="contact" onclick="openGroupChat(this)" data-id="'+esc(g.id)+'" data-name="'+esc(g.name)+'">';
       h+='<div class="avatar grp">👥</div><div class="main"><div class="nm">'+esc(g.name)+'</div>';
       if(g.typingNames&&g.typingNames.length)h+='<div class="typing">'+esc(g.typingNames.join('، '))+' يكتب الآن…</div>';
@@ -1169,10 +1288,10 @@ function renderChats(){
       h+='</div></div>';
     }else{
       var c=it.c;
-      if(q&&c.name.indexOf(q)<0&&c.phone.indexOf(q)<0)return;
-      h+='<div class="contact" onclick="openChat(this)" data-phone="'+esc(c.phone)+'" data-name="'+esc(c.name)+'">';
-      h+=avatarHtml(c.name,c.avatar,'',c.online);
-      h+='<div class="main"><div class="nm">'+esc(c.name)+'</div>';
+      if(q&&(c.name||'').indexOf(q)<0&&(c.ownName||'').indexOf(q)<0&&dispName(c.name,c.phone).indexOf(q)<0&&c.phone.indexOf(q)<0)return;
+      h+='<div class="contact" onclick="openChat(this)" data-phone="'+esc(c.phone)+'" data-name="'+esc(dispName(c.name,c.phone))+'">';
+      h+=avatarHtml(dispName(c.name,c.phone),c.avatar,'',c.online);
+      h+='<div class="main"><div class="nm">'+esc(dispName(c.name,c.phone))+'</div>';
       if(c.typing)h+='<div class="typing">يكتب الآن…</div>';
       else h+='<div class="last">'+(c.lastMine?'أنت: ':'')+esc(c.lastText||c.phone)+'</div>';
       h+='</div><div class="meta"><div class="tm'+(c.unread?' unread-t':'')+'">'+fmtWhen(c.lastAt)+'</div>';
@@ -1185,23 +1304,23 @@ function renderChats(){
 function renderContactsTab(){
   var q=($('contactSearch').value||'').trim();var h='';
   contacts.forEach(function(c){
-    if(q&&c.name.indexOf(q)<0&&c.phone.indexOf(q)<0)return;
-    h+='<div class="contact" data-phone="'+esc(c.phone)+'" data-name="'+esc(c.name)+'">';
-    h+='<div onclick="openChat(this.parentNode)">'+avatarHtml(c.name,c.avatar,'',c.online)+'</div>';
-    h+='<div class="main" onclick="openChat(this.parentNode)"><div class="nm">'+esc(c.name)+(c.blocked?' 🚫':'')+'</div><div class="last">'+esc(c.blocked?'محظور':(c.online?'متصل الآن':(lastSeenText(c)||c.about||c.phone)))+'</div></div>';
-    h+='<div class="rowbtns"><button type="button" class="roundbtn" title="مكالمة فيديو" onclick="callContact(this,\\'video\\')">🎥</button><button type="button" class="roundbtn" title="مكالمة صوتية" onclick="callContact(this,\\'voice\\')">📞</button></div>';
+    if(q&&(c.name||'').indexOf(q)<0&&(c.ownName||'').indexOf(q)<0&&dispName(c.name,c.phone).indexOf(q)<0&&c.phone.indexOf(q)<0)return;
+    h+='<div class="contact" data-phone="'+esc(c.phone)+'" data-name="'+esc(dispName(c.name,c.phone))+'">';
+    h+='<div onclick="openChat(this.parentNode)">'+avatarHtml(dispName(c.name,c.phone),c.avatar,'',c.online)+'</div>';
+    h+='<div class="main" onclick="openChat(this.parentNode)"><div class="nm">'+esc(dispName(c.name,c.phone))+(c.blocked?' 🚫':'')+'</div><div class="last">'+esc(c.blocked?'محظور':(c.online?'متصل الآن':(lastSeenText(c)||c.about||c.phone)))+'</div></div>';
+    h+='<div class="rowbtns"><button type="button" class="roundbtn" title="حفظ الاسم" onclick="saveNameContact(this)">💾</button><button type="button" class="roundbtn" title="مكالمة فيديو" onclick="callContact(this,\\'video\\')">🎥</button><button type="button" class="roundbtn" title="مكالمة صوتية" onclick="callContact(this,\\'voice\\')">📞</button></div>';
     h+='</div>';
   });
   $('contactsList').innerHTML=h||'<div class="empty">لا يوجد أشخاص مسجّلون بعد.<br>ابعث رابط التطبيق لأصدقائك ليسجّلوا بأرقامهم، وبيظهروا هنا.</div>';
 }
 function callContact(btn,type){
   var row=btn.parentNode.parentNode;
-  startCallWith(row.getAttribute('data-phone'),row.getAttribute('data-name'),type);
+  startCallWith(row.getAttribute('data-phone'),dispName(row.getAttribute('data-name'),row.getAttribute('data-phone')),type);
 }
 function openGroupSheet(){
   var h='';
   contacts.forEach(function(c){
-    h+='<label class="memberitem" style="margin:0">'+avatarHtml(c.name,c.avatar,'',null)+'<div><div style="font-weight:700">'+esc(c.name)+'</div><div style="color:#667781;font-size:13px;direction:ltr;text-align:right">'+esc(c.phone)+'</div></div><input type="checkbox" class="grpMember" value="'+esc(c.phone)+'"></label>';
+    h+='<label class="memberitem" style="margin:0">'+avatarHtml(dispName(c.name,c.phone),c.avatar,'',null)+'<div><div style="font-weight:700">'+esc(dispName(c.name,c.phone))+'</div><div style="color:#667781;font-size:13px;direction:ltr;text-align:right">'+esc(c.phone)+'</div></div><input type="checkbox" class="grpMember" value="'+esc(c.phone)+'"></label>';
   });
   $('groupMembers').innerHTML=h||'<div class="empty">لا يوجد أشخاص مسجّلون بعد لإضافتهم</div>';
   $('groupsheet').className='sheet open';
@@ -1232,8 +1351,8 @@ function enterChat(title,avatarTxt,subtitle,isGroup,avatarImg){
   setTimeout(function(){try{$('msgIn').focus();}catch(e){}},250);
 }
 function openChat(el){
-  chatWith=el.getAttribute('data-phone');chatName=el.getAttribute('data-name');chatGroup=null;chatBlocked=false;contacts.forEach(function(c){if(c.phone===chatWith)chatBlocked=!!c.blocked;});
-  enterChat(chatName,chatName.charAt(0),'',false,contactAvatar(chatWith));
+  chatWith=el.getAttribute('data-phone');chatName=dispName(el.getAttribute('data-name'),chatWith);chatGroup=null;chatBlocked=false;contacts.forEach(function(c){if(c.phone===chatWith)chatBlocked=!!c.blocked;});
+  enterChat(chatName,avatarInitial(chatName),'',false,contactAvatar(chatWith));
 }
 function openGroupChat(el){
   chatGroup=el.getAttribute('data-id');chatGroupName=el.getAttribute('data-name');chatWith=null;
@@ -1249,7 +1368,7 @@ function ticks(st){
 
 function bubbleHtml(m){
   var h='<div class="bubble '+(m.mine?'me':'them')+'" ondblclick="openReact(\\''+m.id+'\\')">';
-  if(chatGroup&&!m.mine)h+='<div class="sender">'+(m.fromAvatar?'<img src="'+m.fromAvatar+'" alt="">':'')+esc(m.fromName||m.from)+'</div>';
+  if(chatGroup&&!m.mine)h+='<div class="sender">'+(m.fromAvatar?'<img src="'+m.fromAvatar+'" alt="">':'')+esc(dispName(m.fromName,m.from))+'</div>';
   if(m.type==='image'&&m.data){
     h+='<img class="msgimg" src="'+m.data+'" alt="صورة" onclick="viewImage(\\''+m.id+'\\')">';
     if(m.text)h+='<div>'+esc(m.text)+'</div>';
@@ -1277,14 +1396,15 @@ function loadMsgs(scroll){
       if(j.typingNames&&j.typingNames.length)$('chatStatus').textContent=j.typingNames.join('، ')+' يكتب الآن…';
       else if(j.group)$('chatStatus').textContent=(j.group.memberNames||[]).join('، ');
     }else if(j.other){
-      $('chatAvatar').innerHTML=avatarInner(j.other.name,j.other.avatar);
+      chatName=dispName(j.other.name,j.other.phone);$('chatName').textContent=chatName;
+      $('chatAvatar').innerHTML=avatarInner(chatName,j.other.avatar);
       chatBlocked=!!j.other.blocked;
       $('chatStatus').textContent=j.typing?'يكتب الآن…':(chatBlocked?'محظور 🚫':(lastSeenText(j.other)||j.other.about||''));
     }
     var h='';
     lastMsgs.forEach(function(m){h+=bubbleHtml(m);});
     var box=$('msgs');var nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<180;
-    var emptyTxt=chatGroup?('ابدأ المحادثة في مجموعة '+esc(chatGroupName)):('ابدأ المحادثة مع '+esc(chatName));
+    var emptyTxt=chatGroup?('ابدأ المحادثة في مجموعة '+esc(chatGroupName)):('ابدأ المحادثة مع '+esc(dispName(chatName,chatWith)));
     if(box.innerHTML!==h||scroll){
       box.innerHTML=h||'<div class="empty">'+emptyTxt+'</div>';
       if(scroll||nearBottom)box.scrollTop=box.scrollHeight;
@@ -1365,12 +1485,212 @@ function handleImage(input){
   img.src=url;
 }
 
+var mediaPrefs={micId:'',camId:'',echoCancellation:true,noiseSuppression:true};
+try{var _mp=JSON.parse(localStorage.getItem('berjawiMediaPrefs')||'{}');if(_mp&&typeof _mp==='object'){if(typeof _mp.micId==='string')mediaPrefs.micId=_mp.micId;if(typeof _mp.camId==='string')mediaPrefs.camId=_mp.camId;if(typeof _mp.echoCancellation==='boolean')mediaPrefs.echoCancellation=_mp.echoCancellation;if(typeof _mp.noiseSuppression==='boolean')mediaPrefs.noiseSuppression=_mp.noiseSuppression;}}catch(e){}
+var permStates={mic:'unknown',cam:'unknown'};
+var camPreviewStream=null,micTestStream=null,micTestCtx=null,micTestAnalyser=null,micTestSource=null,micTestRaf=null;
+function saveMediaPrefs(){try{localStorage.setItem('berjawiMediaPrefs',JSON.stringify(mediaPrefs));}catch(e){}}
+function audioConstraintObj(withDevice){var a={echoCancellation:mediaPrefs.echoCancellation,noiseSuppression:mediaPrefs.noiseSuppression,autoGainControl:true};if(withDevice&&mediaPrefs.micId)a.deviceId={ideal:mediaPrefs.micId};return a;}
+function videoConstraintObj(withDevice){var v={facingMode:'user',width:{ideal:640},height:{ideal:480}};if(withDevice&&mediaPrefs.camId)v.deviceId={ideal:mediaPrefs.camId};return v;}
+function videoConstraintsList(){return [{audio:audioConstraintObj(true),video:videoConstraintObj(true)},{audio:audioConstraintObj(false),video:videoConstraintObj(false)},{audio:true,video:{facingMode:'user'}},{audio:true,video:true}];}
+function setSelectValue(sel,val){if(!sel)return;for(var i=0;i<sel.options.length;i++){if(sel.options[i].value===val){sel.value=val;return;}}}
+function syncMediaPrefsUI(){
+  if(!$('micDeviceSel'))return;
+  $('echoCancel').checked=mediaPrefs.echoCancellation;
+  $('noiseSuppress').checked=mediaPrefs.noiseSuppression;
+  setSelectValue($('micDeviceSel'),mediaPrefs.micId);
+  setSelectValue($('camDeviceSel'),mediaPrefs.camId);
+}
+function saveMediaPrefsFromUI(){
+  mediaPrefs.micId=$('micDeviceSel').value;
+  mediaPrefs.camId=$('camDeviceSel').value;
+  mediaPrefs.echoCancellation=$('echoCancel').checked;
+  mediaPrefs.noiseSuppression=$('noiseSuppress').checked;
+  saveMediaPrefs();
+  $('mediaTestStatus').textContent='تم حفظ اختيارك ✓ سيُستخدم في المكالمات والرسائل الصوتية وتصوير الحالة القادمة.';
+}
+function permText(state){
+  if(state==='granted')return '✅ مسموح';
+  if(state==='denied')return '⛔ محظور';
+  if(state==='prompt')return '❓ لم يُطلب بعد — اضغط زر السماح';
+  return 'غير معروف في هذا المتصفح — جرّب زر السماح';
+}
+function setPermStatus(kind,state){
+  permStates[kind]=state||'unknown';
+  var el=$(kind==='mic'?'permMicStatus':'permCamStatus');
+  if(el)el.textContent=permText(permStates[kind]);
+  updatePermGuide();
+}
+function updatePermGuide(){
+  var el=$('permGuide');if(!el)return;
+  if(permStates.mic==='denied'||permStates.cam==='denied'){
+    el.textContent='⛔ في إذن محظور حاليًا. المتصفح ما رح يطلبه من جديد لوحده: فعّل إذن الموقع لهذا الرابط من أيقونة القفل 🔒 جنب الرابط، وفعّل إذن تطبيق الهاتف (Chrome أو Berjawi App) من إعدادات الهاتف ← التطبيقات ← الأذونات، وبعدين ارجع واضغط «حاول من جديد» ثم زر السماح.';
+  }else if(permStates.mic==='granted'&&permStates.cam==='granted'){
+    el.textContent='✅ الميكروفون والكاميرا مسموحين. تقدر تجرّب المعاينة ومستوى الصوت تحت، وتختار الجهاز اللي بدك ياه.';
+  }else{
+    el.textContent='اضغط «السماح بالميكروفون» أو «السماح بالكاميرا» كل واحد لوحده، ووافق على الطلب اللي بيظهر. إذا ما ظهر طلب، معناها الإذن محظور من إعدادات الموقع أو من إعدادات تطبيق الهاتف — شوف الشرح تحت.';
+  }
+}
+function refreshPermStatus(){
+  if(!navigator.permissions||!navigator.permissions.query){
+    setPermStatus('mic','unknown');setPermStatus('cam','unknown');refreshDeviceLists();return;
+  }
+  [['mic','microphone'],['cam','camera']].forEach(function(pair){
+    try{
+      navigator.permissions.query({name:pair[1]}).then(function(res){
+        setPermStatus(pair[0],res.state);
+        try{res.onchange=function(){setPermStatus(pair[0],res.state);refreshDeviceLists();};}catch(e){}
+      }).catch(function(){setPermStatus(pair[0],'unknown');});
+    }catch(e){setPermStatus(pair[0],'unknown');}
+  });
+  refreshDeviceLists();
+}
+function populateDeviceSelect(sel,devices,kind,defaultLabel,savedId,prefix){
+  if(!sel)return;
+  var h='<option value="">'+defaultLabel+'</option>';
+  var count=0,found=false;
+  (devices||[]).forEach(function(d){
+    if(d.kind!==kind||!d.deviceId)return;
+    count++;
+    if(d.deviceId===savedId)found=true;
+    h+='<option value="'+esc(d.deviceId)+'">'+esc(d.label||(prefix+' '+count))+'</option>';
+  });
+  if(savedId&&!found)h+='<option value="'+esc(savedId)+'">الجهاز المحفوظ سابقًا</option>';
+  sel.innerHTML=h;
+  sel.value=savedId||'';
+}
+function refreshDeviceLists(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.enumerateDevices){
+    populateDeviceSelect($('micDeviceSel'),[],'audioinput','الافتراضي (حسب الهاتف)',mediaPrefs.micId,'ميكروفون');
+    populateDeviceSelect($('camDeviceSel'),[],'videoinput','الافتراضية (حسب الهاتف)',mediaPrefs.camId,'كاميرا');
+    return;
+  }
+  navigator.mediaDevices.enumerateDevices().then(function(devices){
+    populateDeviceSelect($('micDeviceSel'),devices,'audioinput','الافتراضي (حسب الهاتف)',mediaPrefs.micId,'ميكروفون');
+    populateDeviceSelect($('camDeviceSel'),devices,'videoinput','الافتراضية (حسب الهاتف)',mediaPrefs.camId,'كاميرا');
+    syncMediaPrefsUI();
+  }).catch(function(){});
+}
+function mediaSupportError(){
+  if(!window.isSecureContext){var e=new Error('insecure');e.name='SecurityError';return e;}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){var e2=new Error('getUserMedia unsupported');e2.name='TypeError';return e2;}
+  return null;
+}
+function gumChecked(c){var e=mediaSupportError();if(e)return Promise.reject(e);return navigator.mediaDevices.getUserMedia(c);}
+function gumSingleWithFallback(kind){
+  var isMic=(kind==='mic');
+  var saved=isMic?mediaPrefs.micId:mediaPrefs.camId;
+  var first=isMic?{audio:audioConstraintObj(true)}:{video:videoConstraintObj(true)};
+  var second=isMic?{audio:audioConstraintObj(false)}:{video:videoConstraintObj(false)};
+  return gumChecked(first).catch(function(err){
+    var nm=(err&&err.name)||'';
+    if(saved&&(nm==='OverconstrainedError'||nm==='ConstraintNotSatisfiedError'||nm==='NotFoundError'||nm==='DevicesNotFoundError'))return gumChecked(second);
+    throw err;
+  });
+}
+function requestSinglePermission(kind){
+  stopMediaTests();
+  var isMic=(kind==='mic');
+  var what=isMic?'الميكروفون':'الكاميرا';
+  $('mediaTestStatus').textContent='جارٍ طلب إذن '+what+' لوحده… وافق على الطلب اللي بيظهر.';
+  gumSingleWithFallback(kind).then(function(stream){
+    stream.getTracks().forEach(function(t){t.stop();});
+    toast('✅ تم السماح بـ'+what);
+    $('mediaTestStatus').textContent='✅ إذن '+what+' شغّال. تقدر تجرّبه تحت.';
+    setPermStatus(kind,'granted');
+    refreshPermStatus();refreshDeviceLists();
+  }).catch(function(e){
+    $('mediaTestStatus').textContent=mediaErrorMessage(e,isMic?'audio':'camera');
+    showMediaError(e,isMic?'audio':'camera');
+    refreshPermStatus();
+  });
+}
+function stopCamPreview(){
+  if(camPreviewStream){camPreviewStream.getTracks().forEach(function(t){t.stop();});camPreviewStream=null;}
+  var v=$('camPreview');if(v){v.srcObject=null;v.style.display='none';}
+  var b=$('camPreviewBtn');if(b)b.textContent='🎥 بدء معاينة الكاميرا';
+}
+function toggleCamPreview(){
+  if(camPreviewStream){stopCamPreview();$('mediaTestStatus').textContent='تم إيقاف معاينة الكاميرا.';return;}
+  $('mediaTestStatus').textContent='جارٍ تشغيل معاينة الكاميرا…';
+  gumSingleWithFallback('cam').then(function(stream){
+    camPreviewStream=stream;
+    var v=$('camPreview');v.srcObject=stream;v.style.display='block';
+    var pr=v.play&&v.play();if(pr&&pr.catch)pr.catch(function(){});
+    $('camPreviewBtn').textContent='⏹ إيقاف معاينة الكاميرا';
+    $('mediaTestStatus').textContent='🎥 المعاينة شغّالة — هيك رح تشوفك الكاميرا المختارة بالمكالمات.';
+    setPermStatus('cam','granted');refreshDeviceLists();
+  }).catch(function(e){
+    stopCamPreview();
+    $('mediaTestStatus').textContent=mediaErrorMessage(e,'camera');
+    showMediaError(e,'camera');refreshPermStatus();
+  });
+}
+function stopMicTest(){
+  if(micTestRaf)cancelAnimationFrame(micTestRaf);micTestRaf=null;
+  if(micTestSource){try{micTestSource.disconnect();}catch(e){}micTestSource=null;}
+  if(micTestCtx){try{micTestCtx.close();}catch(e){}micTestCtx=null;}
+  micTestAnalyser=null;
+  if(micTestStream){micTestStream.getTracks().forEach(function(t){t.stop();});micTestStream=null;}
+  var bar=$('micLevelBar');if(bar)bar.style.width='0%';
+  var txt=$('micLevelText');if(txt)txt.textContent='مستوى صوت الميكروفون: —';
+  var b=$('micTestBtn');if(b)b.textContent='🎤 بدء تجربة الميكروفون';
+}
+function toggleMicTest(){
+  if(micTestStream){stopMicTest();$('mediaTestStatus').textContent='تم إيقاف تجربة الميكروفون.';return;}
+  $('mediaTestStatus').textContent='جارٍ تشغيل تجربة الميكروفون… تكلم وشوف الشريط بيتحرك.';
+  gumSingleWithFallback('mic').then(function(stream){
+    micTestStream=stream;
+    var AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)throw new Error('WebAudio unsupported');
+    micTestCtx=new AC();
+    if(micTestCtx.resume)micTestCtx.resume();
+    micTestAnalyser=micTestCtx.createAnalyser();
+    micTestAnalyser.fftSize=512;
+    micTestSource=micTestCtx.createMediaStreamSource(stream);
+    micTestSource.connect(micTestAnalyser);
+    $('micTestBtn').textContent='⏹ إيقاف تجربة الميكروفون';
+    $('mediaTestStatus').textContent='🎤 التجربة شغّالة — تكلم، ولازم شريط مستوى الصوت يتحرك مع صوتك.';
+    setPermStatus('mic','granted');refreshDeviceLists();
+    var data=new Uint8Array(micTestAnalyser.fftSize);
+    function loop(){
+      if(!micTestAnalyser)return;
+      micTestAnalyser.getByteTimeDomainData(data);
+      var sum=0;
+      for(var i=0;i<data.length;i++){var v=(data[i]-128)/128;sum+=v*v;}
+      var rms=Math.sqrt(sum/data.length);
+      var pct=Math.min(100,Math.round(rms*320));
+      $('micLevelBar').style.width=pct+'%';
+      $('micLevelText').textContent='مستوى صوت الميكروفون: '+pct+'%'+(pct>4?' — عم نسمعك ✓':' — تكلم أقرب للميكروفون');
+      micTestRaf=requestAnimationFrame(loop);
+    }
+    loop();
+  }).catch(function(e){
+    stopMicTest();
+    $('mediaTestStatus').textContent=mediaErrorMessage(e,'audio');
+    showMediaError(e,'audio');refreshPermStatus();
+  });
+}
+function stopMediaTests(){stopCamPreview();stopMicTest();}
+function initMediaSettings(){
+  syncMediaPrefsUI();
+  updatePermGuide();
+  refreshDeviceLists();
+  if(!initMediaSettings._bound){
+    initMediaSettings._bound=true;
+    window.addEventListener('pagehide',function(){stopMediaTests();});
+    if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener){
+      try{navigator.mediaDevices.addEventListener('devicechange',function(){refreshDeviceLists();});}catch(e){}
+    }
+  }
+}
+
 function mediaErrorMessage(e,kind){
   var name=(e&&e.name)||'';
   var what=kind==='video'?'الكاميرا والميكروفون':(kind==='camera'?'الكاميرا':'الميكروفون');
   var detail=name?(' ('+name+')'):'';
   if(!window.isSecureContext)return 'لا يمكن استخدام '+what+' لأن الرابط غير آمن. افتح التطبيق من رابط HTTPS'+detail;
-  if(name==='NotAllowedError'||name==='SecurityError')return 'تم رفض إذن '+what+detail+'. اسمح به من إعدادات الهاتف: التطبيقات ← Berjawi App ← الأذونات، ثم حاول من جديد.';
+  if(name==='NotAllowedError'||name==='SecurityError')return 'تم رفض إذن '+what+detail+'. في طبقتين للإذن: (1) إذن الموقع لهذا الرابط من المتصفح (أيقونة القفل 🔒 جنب الرابط)، و(2) إذن تطبيق الهاتف (Chrome أو Berjawi App) من إعدادات الهاتف ← التطبيقات ← الأذونات. فعّل الاثنين، ثم جرّب من الإعدادات ← إعدادات الكاميرا والميكروفون ← حاول من جديد.';
   if(name==='NotFoundError'||name==='DevicesNotFoundError')return 'لم يتم العثور على '+what+' في هذا الجهاز'+detail;
   if(name==='NotReadableError'||name==='TrackStartError'||name==='AbortError')return what+' مشغول أو تعذّر تشغيله'+detail+'. أغلق أي تطبيق آخر يستخدمه وحاول من جديد.';
   if(name==='OverconstrainedError'||name==='ConstraintNotSatisfiedError')return 'إعدادات '+what+' غير مدعومة في هذا الجهاز'+detail;
@@ -1392,8 +1712,9 @@ function gumFallback(list){
 }
 function audioConstraintsList(){
   return [
-    {audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}},
-    {audio:{echoCancellation:true}},
+    {audio:audioConstraintObj(true)},
+    {audio:audioConstraintObj(false)},
+    {audio:{echoCancellation:mediaPrefs.echoCancellation,noiseSuppression:mediaPrefs.noiseSuppression}},
     {audio:true}
   ];
 }
@@ -1429,6 +1750,7 @@ function startRecord(){
     toast('التسجيل الصوتي غير مدعوم في هذا التطبيق/المتصفح (MediaRecorder). حدّث Berjawi App أو جرّب Chrome 🎤',9000);
     return;
   }
+  stopMediaTests();
   recStarting=true;recStopQueued=false;
   var b=$('micBtn');if(b)b.textContent='…';
   gumFallback(audioConstraintsList()).then(function(stream){
@@ -1522,25 +1844,25 @@ function renderCalls(){
     else if(c.status==='completed'||c.status==='ended')label=c.direction==='incoming'?'واردة':'صادرة';
     else label=c.direction==='incoming'?'واردة':'صادرة';
     var arrow=c.direction==='incoming'?'↙':'↗';
-    h+='<div class="contact" onclick="callBack(this)" data-phone="'+esc(c.peer)+'" data-name="'+esc(c.peerName)+'" data-type="'+esc(c.type)+'">';
-    h+=avatarHtml(c.peerName,c.peerAvatar,'',null);
-    h+='<div class="main"><div class="nm'+(missed?' missed':'')+'">'+esc(c.peerName)+'</div>';
+    h+='<div class="contact" onclick="callBack(this)" data-phone="'+esc(c.peer)+'" data-name="'+esc(dispName(c.peerName,c.peer))+'" data-type="'+esc(c.type)+'">';
+    h+=avatarHtml(dispName(c.peerName,c.peer),c.peerAvatar,'',null);
+    h+='<div class="main"><div class="nm'+(missed?' missed':'')+'">'+esc(dispName(c.peerName,c.peer))+'</div>';
     h+='<div class="last"><span class="dir '+(missed?'missed':'incall')+'">'+arrow+'</span> '+label+(c.group?' • 👥 جماعية':'')+' • '+(c.type==='video'?'🎥 فيديو':'📞 صوت')+(c.durationSec?' • '+fmtDur(c.durationSec):'')+'</div></div>';
     h+='<div class="meta"><div class="tm">'+fmtWhen(c.at)+'</div><div style="font-size:19px;margin-top:3px">'+(c.type==='video'?'🎥':'📞')+'</div></div>';
     h+='</div>';
   });
   $('callsList').innerHTML=h||'<div class="empty">لا توجد مكالمات بعد.<br>اتصل بشخص من «جهات الاتصال» أو من داخل المحادثة 📞</div>';
 }
-function callBack(el){startCallWith(el.getAttribute('data-phone'),el.getAttribute('data-name'),el.getAttribute('data-type')||'voice');}
+function callBack(el){startCallWith(el.getAttribute('data-phone'),dispName(el.getAttribute('data-name'),el.getAttribute('data-phone')),el.getAttribute('data-type')||'voice');}
 function loadStatus(){
   if(!token)return;
   api('/api/status').then(function(j){statusData=j;setBadges(j.badges);renderStatus();}).catch(function(){});
 }
 function statusRow(s,mine){
   var h='<div class="contact" onclick="viewStatus(this)" data-id="'+esc(s.id)+'" data-mine="'+(mine?'1':'0')+'">';
-  h+=avatarHtml(s.name,s.avatar,'ring',null);
+  h+=avatarHtml(dispName(s.name,s.from),s.avatar,'ring',null);
   var prev=s.type==='photo'?('📷 صورة'+(s.text?' — '+s.text:'')):(s.type==='video'?('🎥 فيديو'+(s.duration?' '+fmtDur(s.duration):'')+(s.text?' — '+s.text:'')):s.text);
-  h+='<div class="main"><div class="nm">'+esc(mine?'حالتي':s.name)+'</div><div class="last">'+esc(prev)+'</div></div>';
+  h+='<div class="main"><div class="nm">'+esc(mine?'حالتي':dispName(s.name,s.from))+'</div><div class="last">'+esc(prev)+'</div></div>';
   h+='<div class="meta"><div class="tm">'+timeAgo(s.at)+'</div></div>';
   if(mine)h+='<button type="button" class="delbtn" onclick="event.stopPropagation();deleteStatus(\\''+s.id+'\\')">حذف</button>';
   h+='</div>';
@@ -1581,7 +1903,7 @@ function viewStatus(el){
   var s=null;list.forEach(function(x){if(x.id===id)s=x;});
   if(!s)return;
   if(statusTimer)clearInterval(statusTimer);
-  $('statusViewName').textContent=mine?'حالتي':s.name;
+  $('statusViewName').textContent=mine?'حالتي':dispName(s.name,s.from);
   $('statusViewTime').textContent=fmtWhen(s.at)+' • '+timeAgo(s.at);
   var img=$('statusViewImg'),vid=$('statusViewMedia'),txt=$('statusViewText'),mute=$('statusMuteBtn');
   img.style.display='none';vid.style.display='none';mute.style.display='none';txt.textContent='';
@@ -1667,7 +1989,8 @@ function recordStatusVideo(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
     toast('تصوير الفيديو غير مدعوم في هذا المتصفح، اختر فيديو من هاتفك 🎥');return;
   }
-  gumFallback([{audio:{echoCancellation:true,noiseSuppression:true},video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}},{audio:true,video:{facingMode:'user'}},{audio:true,video:true}]).then(function(stream){
+  stopMediaTests();
+  gumFallback(videoConstraintsList()).then(function(stream){
     stStream=stream;stChunks=[];stSend=false;
     $('statusRecVideo').srcObject=stream;$('statusRec').className='open';
     try{stRecorder=makeRecorder(stream,['video/mp4','video/webm;codecs=vp8,opus','video/webm'],{videoBitsPerSecond:600000,audioBitsPerSecond:64000});}catch(e){toast('تصوير الفيديو غير مدعوم في هذا التطبيق/المتصفح ('+((e&&e.name)||'MediaRecorder')+') 🎥',9000);stopStatusRecord(false);return;}
@@ -1717,18 +2040,14 @@ function removeAvatar(){
 }
 function saveProfile(){
   var name=$('profNameIn').value.trim();
-  if(!name){toast('اكتب اسمك أولًا');return;}
-  api('/api/profile','POST',{name:name,about:$('profAboutIn').value.trim()}).then(function(j){me=j.user;if(j.settings)mySettings=j.settings;updateMeUI();renderSettings();toast('تم حفظ الملف الشخصي ✓');loadHomeData();}).catch(function(e){toast(e.message,8000);});
+  api('/api/profile','POST',{name:name,about:$('profAboutIn').value.trim()}).then(function(j){me=j.user;if(j.settings)mySettings=j.settings;updateMeUI();renderSettings();toast(name?'تم حفظ الملف الشخصي ✓':'تم حفظ الملف الشخصي ✓ سيظهر رقم هاتفك بدل الاسم');loadHomeData();}).catch(function(e){toast(e.message,8000);});
 }
 var pc=null,localStream=null,callId=null,callPeer='',callPeerName='',callType='voice',callTimerInt=null,callStart=0,seenCand=0,callPoll=null,muted=false,camOff=false,incomingCall=null;
 function rtcConfig(){return {iceServers:[{urls:'stun:stun.l.google.com:19302'}]};}
 function getMedia(type){
+  stopMediaTests();
   if(type==='video'){
-    return gumFallback([
-      {audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}},
-      {audio:true,video:{facingMode:'user'}},
-      {audio:true,video:true}
-    ]).catch(function(videoErr){
+    return gumFallback(videoConstraintsList()).catch(function(videoErr){
       return gumFallback(audioConstraintsList()).then(function(stream){
         camOff=true;
         toast('الكاميرا غير متاحة ('+((videoErr&&videoErr.name)||'خطأ')+')، تم بدء المكالمة صوتًا فقط 📞',9000);
@@ -1755,6 +2074,7 @@ function failCall(e,retryFn,closeFn){
 function retryCall(){var f=callRetryFn;callRetryFn=null;callCloseFn=null;if(f)f();}
 function closeCallError(){var f=callCloseFn;callRetryFn=null;callCloseFn=null;if(f)f();else{cleanupCall();cleanupGroupCall();}}
 function showCallUI(name,state,mode,avatarImg){
+  name=dispName(name,callPeer);
   $('callui').className='open';$('callName').textContent=name;$('callAvatar').innerHTML=avatarInner(name,avatarImg||contactAvatar(callPeer));$('callState').textContent=state;$('callTimer').textContent='';
   var h='';
   if(mode==='incoming'){
@@ -1814,7 +2134,7 @@ function startCall(type){
 function startCallWith(peer,name,type){
   if(!peer)return;
   if(callId||incomingCall||gc||incomingGCall){toast('في مكالمة جارية الآن');return;}
-  callType=type;callPeer=peer;callPeerName=name||peer;callStart=0;
+  callType=type;callPeer=peer;callPeerName=dispName(name,peer);callStart=0;
   showCallUI(callPeerName,type==='video'?'مكالمة فيديو… جارٍ الاتصال':'مكالمة صوتية… جارٍ الاتصال','outgoing');
   getMedia(type).then(function(stream){
     localStream=stream;$('localVideo').srcObject=stream;setupPc();
@@ -1835,16 +2155,16 @@ function checkIncoming(){
   if(!token||callId||incomingCall||gc||incomingGCall)return;
   api('/api/gcall/incoming').then(function(j){
     if(j.call&&!gc&&!incomingGCall&&!callId&&!incomingCall){
-      incomingGCall=j.call;callType=j.call.type;callPeer=j.call.host;callPeerName=j.call.hostName;
-      var others=(j.call.members||[]).filter(function(m){return m.phone!==me.phone;}).map(function(m){return m.name;}).join('، ');
-      showCallUI(j.call.title||'مكالمة جماعية',(j.call.type==='video'?'مكالمة فيديو جماعية واردة':'مكالمة صوتية جماعية واردة')+' • من '+j.call.hostName+(others?' • '+others:''),'incoming',j.call.hostAvatar);
+      incomingGCall=j.call;callType=j.call.type;callPeer=j.call.host;callPeerName=dispName(j.call.hostName,j.call.host);
+      var others=(j.call.members||[]).filter(function(m){return m.phone!==me.phone;}).map(function(m){return dispName(m.name,m.phone);}).join('، ');
+      showCallUI(j.call.title||'مكالمة جماعية',(j.call.type==='video'?'مكالمة فيديو جماعية واردة':'مكالمة صوتية جماعية واردة')+' • من '+dispName(j.call.hostName,j.call.host)+(others?' • '+others:''),'incoming',j.call.hostAvatar);
       $('callBtns').innerHTML='<div><button type="button" class="cbtn end" onclick="rejectGroupCall()">📞</button><div class="cbtnlab">رفض</div></div><div><button type="button" class="cbtn accept" onclick="acceptGroupCall()">📞</button><div class="cbtnlab">انضمام</div></div>';
       beep();vibrateCall();
     }
   }).catch(function(){});
   api('/api/call/incoming').then(function(j){
-    if(j.call){incomingCall=j.call;callType=j.call.type;callPeer=j.call.from;callPeerName=j.call.callerName;
-      showCallUI(j.call.callerName,j.call.type==='video'?'مكالمة فيديو واردة':'مكالمة صوتية واردة','incoming');
+    if(j.call){incomingCall=j.call;callType=j.call.type;callPeer=j.call.from;callPeerName=dispName(j.call.callerName,j.call.from);
+      showCallUI(dispName(j.call.callerName,j.call.from),j.call.type==='video'?'مكالمة فيديو واردة':'مكالمة صوتية واردة','incoming');
       beep();vibrateCall();
     }
   }).catch(function(){});
@@ -1852,7 +2172,7 @@ function checkIncoming(){
 function acceptCall(){
   if(!incomingCall)return;
   var inc=incomingCall;callId=inc.id;seenCand=0;callStart=0;
-  showCallUI(inc.callerName,'جارٍ الاتصال…','outgoing');
+  showCallUI(dispName(inc.callerName,inc.from),'جارٍ الاتصال…','outgoing');
   getMedia(inc.type).then(function(stream){
     localStream=stream;$('localVideo').srcObject=stream;setupPc();
     return pc.setRemoteDescription(new RTCSessionDescription(inc.offer));
@@ -1888,7 +2208,7 @@ var gc=null,incomingGCall=null;
 function openGCallSheet(){
   var h='';
   contacts.forEach(function(c){
-    h+='<label class="memberitem" style="margin:0">'+avatarHtml(c.name,c.avatar,'',c.online)+'<div><div style="font-weight:700">'+esc(c.name)+'</div><div style="color:#667781;font-size:13px;direction:ltr;text-align:right">'+esc(c.phone)+'</div></div><input type="checkbox" class="gcallMember" value="'+esc(c.phone)+'"></label>';
+    h+='<label class="memberitem" style="margin:0">'+avatarHtml(dispName(c.name,c.phone),c.avatar,'',c.online)+'<div><div style="font-weight:700">'+esc(dispName(c.name,c.phone))+'</div><div style="color:#667781;font-size:13px;direction:ltr;text-align:right">'+esc(c.phone)+'</div></div><input type="checkbox" class="gcallMember" value="'+esc(c.phone)+'"></label>';
   });
   $('gcallMembers').innerHTML=h||'<div class="empty">لا يوجد أشخاص مسجّلون بعد</div>';
   $('gcallsheet').className='sheet open';
@@ -1926,7 +2246,7 @@ function gcEnsureTile(phone,name,avatar,isMe){
   var id=gcTileId(phone);var tile=$(id);
   if(!tile){
     tile=document.createElement('div');tile.className='gctile';tile.id=id;
-    tile.innerHTML=avatarHtml(name,avatar,'',null)+'<video autoplay playsinline'+(isMe?' muted':'')+'></video><div class="gname">'+esc(isMe?'أنت':name)+'</div>';
+    tile.innerHTML=avatarHtml(dispName(name,phone),avatar,'',null)+'<video autoplay playsinline'+(isMe?' muted':'')+'></video><div class="gname">'+esc(isMe?'أنت':dispName(name,phone))+'</div>';
     $('gcTiles').appendChild(tile);
   }
   return tile;
@@ -1987,7 +2307,7 @@ function gcApplyState(call,offerToExisting){
   var names={};gc.members.forEach(function(m){names[m.phone]=m;});
   joined.forEach(function(phone){
     var m=names[phone]||{name:phone,avatar:''};
-    gcEnsureTile(phone,m.name,m.avatar,phone===me.phone);
+    gcEnsureTile(phone,dispName(m.name,phone),m.avatar,phone===me.phone);
     if(phone===me.phone)gcSetTileStream(phone,localStream);
     else if(offerToExisting&&!gc.peers[phone])gcOfferTo(phone);
   });
@@ -2021,7 +2341,7 @@ function startGroupCall(members,type,title,groupId){
   gcShowUI(title,'جارٍ بدء المكالمة الجماعية…');
   getMedia(type).then(function(stream){
     localStream=stream;
-    gcEnsureTile(me.phone,me.name,me.avatar,true);gcSetTileStream(me.phone,stream);
+    gcEnsureTile(me.phone,dispName(me.name,me.phone),me.avatar,true);gcSetTileStream(me.phone,stream);
     return api('/api/gcall/start','POST',{members:members,type:type,title:title,group:groupId||''});
   }).then(function(j){
     gc.id=j.call.id;gcApplyState(j.call,false);gcPoll();
@@ -2038,7 +2358,7 @@ function acceptGroupCall(){
   gcShowUI(gc.title,'جارٍ الانضمام…');
   getMedia(inc.type).then(function(stream){
     localStream=stream;
-    gcEnsureTile(me.phone,me.name,me.avatar,true);gcSetTileStream(me.phone,stream);
+    gcEnsureTile(me.phone,dispName(me.name,me.phone),me.avatar,true);gcSetTileStream(me.phone,stream);
     return api('/api/gcall/join','POST',{id:gc.id});
   }).then(function(j){
     gcApplyState(j.call,true);gcPoll();
@@ -2072,6 +2392,8 @@ function cleanupGroupCall(){
 }
 
 try{applyTheme(localStorage.getItem('berjawiTheme')||'light');}catch(e){}
+initMediaSettings();
+refreshPermStatus();
 bindMic();
 setInterval(function(){
   if(!token)return;
@@ -2083,7 +2405,7 @@ setInterval(function(){
   if(currentTab==='status')loadStatus();
 },2500);
 if(token){
-  api('/api/me').then(function(j){me=j.user;if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}showHome();}).catch(function(){token='';});
+  api('/api/me').then(function(j){me=j.user;applyContactNames(j);if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}showHome();}).catch(function(){token='';});
 }
 </script></body></html>
 `;
