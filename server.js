@@ -1,4 +1,4 @@
-// تطبيق محادثة تجريبي — الإصدار 5 — صُمّم هذا التطبيق على يد أحمد برجاوي
+// تطبيق محادثة تجريبي — الإصدار 6 — صُمّم هذا التطبيق على يد أحمد برجاوي
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -610,7 +610,7 @@ server.listen(PORT, () => console.log('chat app on ' + PORT));
 const PAGE = `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Berjawi App — الإصدار 5 (نسخة تجريبية)</title>
+<title>Berjawi App — الإصدار 6 (نسخة تجريبية)</title>
 <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Berjawi App"><meta name="theme-color" content="#075e54">
 <style>
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -813,16 +813,16 @@ body.dark #micLevelWrap{background:#1f2c34}
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
 <div id="authview">
-<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>Berjawi App</h1><span class="sub">الإصدار 5 — نسخة تجريبية</span></div>
+<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>Berjawi App</h1><span class="sub">الإصدار 6 — نسخة تجريبية</span></div>
 <div class="login">
 <img src="/icon-192.png" alt="Berjawi App" style="width:96px;height:96px;border-radius:24px;display:block;margin:18px auto 8px"><h2>أهلًا بك في Berjawi App — برجاوي</h2>
-<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 5<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
+<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 6<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
 <div class="tabs"><button type="button" id="tabNew" class="on" onclick="setTab(1)">حساب جديد</button><button type="button" id="tabLogin" onclick="setTab(0)">تسجيل دخول</button></div>
 <label>رقم الهاتف</label>
 <div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc()">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
 <label>رمز سري من 4 أرقام</label><input class="field" id="inPin" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
 <button type="button" class="bigbtn" id="authBtn" onclick="doAuth()">إنشاء الحساب</button>
-<div class="credit">Berjawi App — الإصدار 5<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
+<div class="credit">Berjawi App — الإصدار 6<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
 </div></div>
 <div id="homeview" class="hidden">
 <div class="hdr"><img src="/icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1;min-width:0"><h1 style="font-size:19px">Berjawi App</h1><div class="sub" id="myInfo"></div></div><div class="avatar" id="myAvatar" style="width:40px;height:40px;font-size:17px">؟</div></div>
@@ -938,7 +938,7 @@ body.dark #micLevelWrap{background:#1f2c34}
 </div>
 <div class="setsec"><h3>ℹ️ حول التطبيق</h3>
 <div class="hint" style="font-size:15px;color:inherit;text-align:center">
-<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 5 (تجريبي)<br>
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 6 (تجريبي)<br>
 محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
 التسجيل برقم الهاتف فقط، مع إعدادات كاميرا وميكروفون داخل التطبيق<br>
 صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
@@ -946,7 +946,7 @@ body.dark #micLevelWrap{background:#1f2c34}
 <button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
-<div class="credit">Berjawi App — الإصدار 5<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+<div class="credit">Berjawi App — الإصدار 6<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
 <div id="tabbar">
 <button type="button" class="tabbtn on" id="tabbtn-chats" onclick="switchTab('chats')"><span class="tabbadge" id="badge-chats"></span><span class="ic">💬</span>المحادثات</button>
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
@@ -1532,6 +1532,8 @@ function updatePermGuide(){
   }
 }
 function refreshPermStatus(){
+  var nb=nativeBridge();
+  if(nb){try{setPermStatus('mic',nb.hasMic()?'granted':'prompt');setPermStatus('cam',nb.hasCam()?'granted':'prompt');}catch(e){}refreshDeviceLists();return;}
   if(!navigator.permissions||!navigator.permissions.query){
     setPermStatus('mic','unknown');setPermStatus('cam','unknown');refreshDeviceLists();return;
   }
@@ -1577,15 +1579,15 @@ function mediaSupportError(){
   return null;
 }
 function gumChecked(c){var e=mediaSupportError();if(e)return Promise.reject(e);return navigator.mediaDevices.getUserMedia(c);}
+function nativeBridge(){try{return (window.BerjawiNative&&window.BerjawiNative.isNativeApp&&window.BerjawiNative.isNativeApp())?window.BerjawiNative:null;}catch(e){return null;}}
 function gumSingleWithFallback(kind){
   var isMic=(kind==='mic');
   var saved=isMic?mediaPrefs.micId:mediaPrefs.camId;
   var first=isMic?{audio:audioConstraintObj(true)}:{video:videoConstraintObj(true)};
   var second=isMic?{audio:audioConstraintObj(false)}:{video:videoConstraintObj(false)};
   return gumChecked(first).catch(function(err){
-    var nm=(err&&err.name)||'';
-    if(saved&&(nm==='OverconstrainedError'||nm==='ConstraintNotSatisfiedError'||nm==='NotFoundError'||nm==='DevicesNotFoundError'))return gumChecked(second);
-    throw err;
+    if(saved){if(isMic)mediaPrefs.micId='';else mediaPrefs.camId='';saveMediaPrefs();}
+    return gumChecked(second).catch(function(){return gumChecked(isMic?{audio:true}:{video:true});});
   });
 }
 function requestSinglePermission(kind){
@@ -1593,7 +1595,9 @@ function requestSinglePermission(kind){
   var isMic=(kind==='mic');
   var what=isMic?'الميكروفون':'الكاميرا';
   $('mediaTestStatus').textContent='جارٍ طلب إذن '+what+' لوحده… وافق على الطلب اللي بيظهر.';
-  gumSingleWithFallback(kind).then(function(stream){
+  var nb=nativeBridge(),waitMs=0;
+  if(nb){try{if(isMic&&!nb.hasMic()){nb.requestMic();waitMs=1500;}if(!isMic&&!nb.hasCam()){nb.requestCam();waitMs=1500;}}catch(e){}}
+  setTimeout(function(){gumSingleWithFallback(kind).then(function(stream){
     stream.getTracks().forEach(function(t){t.stop();});
     toast('✅ تم السماح بـ'+what);
     $('mediaTestStatus').textContent='✅ إذن '+what+' شغّال. تقدر تجرّبه تحت.';
@@ -1603,7 +1607,7 @@ function requestSinglePermission(kind){
     $('mediaTestStatus').textContent=mediaErrorMessage(e,isMic?'audio':'camera');
     showMediaError(e,isMic?'audio':'camera');
     refreshPermStatus();
-  });
+  });},waitMs);
 }
 function stopCamPreview(){
   if(camPreviewStream){camPreviewStream.getTracks().forEach(function(t){t.stop();});camPreviewStream=null;}
