@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "3.0.0",
-  "description": "Berjawi App - chat, groups, status photo/video, profile picture, voice/video and group calls"
+  "version": "4.0.0",
+  "description": "Berjawi App - chat, groups, status, calls, settings/privacy/blocking, voice fixes"
 }

@@ -16,9 +16,68 @@ function normPhone(cc, num) {
   let c = String(cc || '+961').replace(/[^0-9]/g, '');
   return '+' + c + n;
 }
-function pubUser(u) {
-  const online = Date.now() - (u.lastSeen || 0) < 15000;
-  return { name: u.name, phone: u.phone, online: online, lastSeen: u.lastSeen || 0, avatar: u.avatar || '' };
+function defaultSettings() {
+  return {
+    about: '',
+    privacy: { lastSeen: 'everyone', online: 'everyone', avatar: 'everyone', status: 'everyone', readReceipts: true },
+    blocked: [],
+    notifications: { sound: true, vibration: true },
+    appearance: { theme: 'light' },
+    language: 'ar'
+  };
+}
+function ensureSettings(u) {
+  if (!u) return defaultSettings();
+  const d = defaultSettings();
+  if (!u.settings || typeof u.settings !== 'object') u.settings = d;
+  const st = u.settings;
+  if (typeof st.about !== 'string') st.about = u.about || '';
+  if (!st.privacy || typeof st.privacy !== 'object') st.privacy = d.privacy;
+  ['lastSeen', 'online', 'avatar', 'status'].forEach(k => { if (['everyone', 'contacts', 'nobody'].indexOf(st.privacy[k]) < 0) st.privacy[k] = 'everyone'; });
+  if (typeof st.privacy.readReceipts !== 'boolean') st.privacy.readReceipts = true;
+  if (!Array.isArray(st.blocked)) st.blocked = [];
+  if (!st.notifications || typeof st.notifications !== 'object') st.notifications = d.notifications;
+  if (typeof st.notifications.sound !== 'boolean') st.notifications.sound = true;
+  if (typeof st.notifications.vibration !== 'boolean') st.notifications.vibration = true;
+  if (!st.appearance || typeof st.appearance !== 'object') st.appearance = d.appearance;
+  if (['light', 'dark', 'system'].indexOf(st.appearance.theme) < 0) st.appearance.theme = 'light';
+  if (!st.language) st.language = 'ar';
+  return st;
+}
+function isBlockedBy(owner, phone) { return !!(owner && ensureSettings(owner).blocked.indexOf(phone) >= 0); }
+function eitherBlocked(aPhone, bPhone) {
+  return isBlockedBy(db.users[aPhone], bPhone) || isBlockedBy(db.users[bPhone], aPhone);
+}
+function isContactOf(ownerPhone, viewerPhone) {
+  // "جهات الاتصال" = exchanged a direct message or share a group
+  if (db.messages.some(m => !m.groupId && ((m.from === ownerPhone && m.to === viewerPhone) || (m.from === viewerPhone && m.to === ownerPhone)))) return true;
+  return db.groups.some(g => g.members.indexOf(ownerPhone) >= 0 && g.members.indexOf(viewerPhone) >= 0);
+}
+function canSee(owner, viewerPhone, kind) {
+  if (!owner) return false;
+  if (!viewerPhone || owner.phone === viewerPhone) return true;
+  if (eitherBlocked(owner.phone, viewerPhone)) return false;
+  const v = ensureSettings(owner).privacy[kind] || 'everyone';
+  if (v === 'everyone') return true;
+  if (v === 'nobody') return false;
+  return isContactOf(owner.phone, viewerPhone);
+}
+function pubSettings(u) { return JSON.parse(JSON.stringify(ensureSettings(u))); }
+function pubUser(u, viewerPhone) {
+  const viewer = viewerPhone || u.phone;
+  const onlineReal = Date.now() - (u.lastSeen || 0) < 15000;
+  const showOnline = canSee(u, viewer, 'online');
+  const showLast = canSee(u, viewer, 'lastSeen');
+  const showAvatar = canSee(u, viewer, 'avatar');
+  const meUser = db.users[viewer];
+  return {
+    name: u.name, phone: u.phone,
+    online: showOnline ? onlineReal : false,
+    lastSeen: showLast ? (u.lastSeen || 0) : 0,
+    avatar: showAvatar ? (u.avatar || '') : '',
+    about: showAvatar ? (ensureSettings(u).about || '') : '',
+    blocked: meUser ? isBlockedBy(meUser, u.phone) : false
+  };
 }
 function auth(req) {
   const t = (req.headers.authorization || '').replace('Bearer ', '');
@@ -36,7 +95,9 @@ function readBody(req, cb) {
   req.on('end', () => { try { cb(JSON.parse(b || '{}')); } catch (e) { cb({}); } });
 }
 function msgStatus(m) {
-  if (m.readAt) return 'read';
+  const sender = db.users[m.from]; const recipient = db.users[m.to];
+  const receiptsOn = (!sender || ensureSettings(sender).privacy.readReceipts) && (!recipient || ensureSettings(recipient).privacy.readReceipts);
+  if (m.readAt && receiptsOn) return 'read';
   const r = db.users[m.to];
   if (r && (r.lastSeen || 0) > m.at) return 'delivered';
   return 'sent';
@@ -53,14 +114,14 @@ function reactionList(m, me) {
   return Object.keys(counts).map(e => ({ emoji: e, count: counts[e], mine: r[me] === e }));
 }
 function pubMsg(m, me) {
-  return { id: m.id, from: m.from, to: m.to || '', groupId: m.groupId || '', fromName: (db.users[m.from] || {}).name || m.from, fromAvatar: (db.users[m.from] || {}).avatar || '', text: m.text || '', type: m.type || 'text', data: m.data || '', mime: m.mime || '', duration: m.duration || 0, at: m.at, mine: m.from === me, status: m.groupId ? 'sent' : msgStatus(m), reactions: reactionList(m, me) };
+  return { id: m.id, from: m.from, to: m.to || '', groupId: m.groupId || '', fromName: (db.users[m.from] || {}).name || m.from, fromAvatar: canSee(db.users[m.from], me, 'avatar') ? ((db.users[m.from] || {}).avatar || '') : '', text: m.text || '', type: m.type || 'text', data: m.data || '', mime: m.mime || '', duration: m.duration || 0, at: m.at, mine: m.from === me, status: m.groupId ? 'sent' : msgStatus(m), reactions: reactionList(m, me) };
 }
 function groupSummary(g, mePhone) {
   const msgs = db.messages.filter(m => m.groupId === g.id);
   const last = msgs.length ? msgs[msgs.length - 1] : null;
   const unread = msgs.filter(m => m.from !== mePhone && !(m.readBy && m.readBy[mePhone])).length;
   const typingNames = g.members.filter(p => p !== mePhone && db.typing[p + '>group:' + g.id] && Date.now() - db.typing[p + '>group:' + g.id] < 4000).map(p => (db.users[p] || {}).name || p);
-  return { id: g.id, name: g.name, members: g.members, memberNames: g.members.map(p => (db.users[p] || {}).name || p), memberDetails: g.members.map(p => { const u = db.users[p] || {}; return { phone: p, name: u.name || p, avatar: u.avatar || '' }; }), createdBy: g.createdBy, at: g.at, unread: unread, lastText: last ? previewText(last) : '', lastAt: last ? last.at : g.at, lastMine: last ? last.from === mePhone : false, lastFromName: last ? ((db.users[last.from] || {}).name || '') : '', typingNames: typingNames };
+  return { id: g.id, name: g.name, members: g.members, memberNames: g.members.map(p => (db.users[p] || {}).name || p), memberDetails: g.members.map(p => { const u = db.users[p] || {}; return { phone: p, name: u.name || p, avatar: canSee(u, mePhone, 'avatar') ? (u.avatar || '') : '' }; }), createdBy: g.createdBy, at: g.at, unread: unread, lastText: last ? previewText(last) : '', lastAt: last ? last.at : g.at, lastMine: last ? last.from === mePhone : false, lastFromName: last ? ((db.users[last.from] || {}).name || '') : '', typingNames: typingNames };
 }
 function myGroups(mePhone) {
   return db.groups.filter(g => g.members.indexOf(mePhone) >= 0).map(g => groupSummary(g, mePhone)).sort((a, b) => b.lastAt - a.lastAt);
@@ -87,22 +148,22 @@ function badgesFor(me) {
   const grp = myGroups(me.phone).reduce((sum, g) => sum + g.unread, 0);
   const missed = db.callLogs.filter(x => x.to === me.phone && x.status === 'missed' && x.at > (me.callsSeenAt || 0)).length;
   const now = Date.now();
-  const newStatus = db.statuses.filter(x => x.from !== me.phone && now - x.at < 86400000 && x.at > (me.statusSeenAt || 0)).length;
+  const newStatus = db.statuses.filter(x => x.from !== me.phone && now - x.at < 86400000 && x.at > (me.statusSeenAt || 0) && canSee(db.users[x.from], me.phone, 'status')).length;
   return { chats: direct + grp, calls: missed, status: newStatus };
 }
-function pubStatus(x) {
+function pubStatus(x, viewerPhone) {
   const u = db.users[x.from] || {};
-  return { id: x.id, from: x.from, name: u.name || x.from, avatar: u.avatar || '', type: x.type || 'text', text: x.text || '', data: x.data || '', mime: x.mime || '', duration: x.duration || 0, at: x.at, expiresAt: x.at + 86400000 };
+  return { id: x.id, from: x.from, name: u.name || x.from, avatar: canSee(u, viewerPhone || x.from, 'avatar') ? (u.avatar || '') : '', type: x.type || 'text', text: x.text || '', data: x.data || '', mime: x.mime || '', duration: x.duration || 0, at: x.at, expiresAt: x.at + 86400000 };
 }
-function gcMemberDetail(phone) {
+function gcMemberDetail(phone, viewerPhone) {
   const u = db.users[phone] || {};
-  return { phone: phone, name: u.name || phone, avatar: u.avatar || '' };
+  return { phone: phone, name: u.name || phone, avatar: canSee(u, viewerPhone || phone, 'avatar') ? (u.avatar || '') : '' };
 }
 function pubGroupCall(c, mePhone) {
   return {
-    id: c.id, host: c.host, hostName: (db.users[c.host] || {}).name || c.host, hostAvatar: (db.users[c.host] || {}).avatar || '',
+    id: c.id, host: c.host, hostName: (db.users[c.host] || {}).name || c.host, hostAvatar: canSee(db.users[c.host], mePhone, 'avatar') ? ((db.users[c.host] || {}).avatar || '') : '',
     type: c.type, status: c.status, at: c.at, title: c.title || '',
-    members: c.members.map(gcMemberDetail),
+    members: c.members.map(ph => gcMemberDetail(ph, mePhone)),
     joined: Object.keys(c.joined || {}).filter(ph => !(c.left && c.left[ph])),
     left: Object.keys(c.left || {}),
     signals: (c.signals || []).filter(x => x.to === mePhone)
@@ -142,9 +203,9 @@ const server = http.createServer((req, res) => {
     if (phone.length < 8) return sendJson(res, 400, { error: 'اكتب رقم هاتف صحيح' });
     if (!/^[0-9]{4}$/.test(pin)) return sendJson(res, 400, { error: 'الرمز السري لازم يكون 4 أرقام' });
     if (db.users[phone]) return sendJson(res, 400, { error: 'هذا الرقم مسجّل أصلًا، سجّل دخولك' });
-    const user = { name, phone, pinHash: hashPin(phone, pin), token: crypto.randomBytes(24).toString('hex'), lastSeen: Date.now(), createdAt: Date.now() };
+    const user = { name, phone, pinHash: hashPin(phone, pin), token: crypto.randomBytes(24).toString('hex'), lastSeen: Date.now(), createdAt: Date.now(), settings: defaultSettings() };
     db.users[phone] = user; save();
-    sendJson(res, 200, { token: user.token, user: pubUser(user) });
+    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user) });
   });
   if (p === '/api/login' && req.method === 'POST') return readBody(req, b => {
     const phone = normPhone(b.cc, b.phone);
@@ -152,19 +213,19 @@ const server = http.createServer((req, res) => {
     if (!user) return sendJson(res, 400, { error: 'هذا الرقم غير مسجّل بعد، اعمل حساب جديد' });
     if (user.pinHash !== hashPin(phone, String(b.pin || ''))) return sendJson(res, 400, { error: 'الرمز السري غلط' });
     user.token = crypto.randomBytes(24).toString('hex'); user.lastSeen = Date.now(); save();
-    sendJson(res, 200, { token: user.token, user: pubUser(user) });
+    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user) });
   });
   const me = auth(req);
   if (p.indexOf('/api/') === 0 && !me) return sendJson(res, 401, { error: 'سجّل دخولك أولًا' });
   if (me) { me.lastSeen = Date.now(); }
-  if (p === '/api/me') return sendJson(res, 200, { user: pubUser(me) });
+  if (p === '/api/me') return sendJson(res, 200, { user: pubUser(me, me.phone), settings: pubSettings(me) });
   if (p === '/api/ping') { save(); return sendJson(res, 200, { ok: true }); }
   if (p === '/api/contacts') {
     const list = Object.values(db.users).filter(x => x.phone !== me.phone).map(x => {
       const conv = db.messages.filter(m => (m.from === me.phone && m.to === x.phone) || (m.from === x.phone && m.to === me.phone));
       const last = conv.length ? conv[conv.length - 1] : null;
       const unread = conv.filter(m => m.to === me.phone && !m.readAt).length;
-      const o = pubUser(x);
+      const o = pubUser(x, me.phone);
       o.unread = unread;
       o.lastText = last ? previewText(last) : '';
       o.lastAt = last ? last.at : 0;
@@ -174,7 +235,7 @@ const server = http.createServer((req, res) => {
     });
     list.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     save();
-    return sendJson(res, 200, { contacts: list, groups: myGroups(me.phone), me: pubUser(me), badges: badgesFor(me) });
+    return sendJson(res, 200, { contacts: list, groups: myGroups(me.phone), me: pubUser(me, me.phone), settings: pubSettings(me), badges: badgesFor(me) });
   }
   if (p === '/api/messages' && req.method === 'GET') {
     const groupId = u.searchParams.get('group') || '';
@@ -194,7 +255,7 @@ const server = http.createServer((req, res) => {
     if (changed) save();
     const msgs = db.messages.filter(m => !m.groupId && ((m.from === me.phone && m.to === other) || (m.from === other && m.to === me.phone))).map(m => pubMsg(m, me.phone));
     const ou = db.users[other];
-    return sendJson(res, 200, { messages: msgs, other: ou ? pubUser(ou) : null, typing: !!(db.typing[other + '>' + me.phone] && Date.now() - db.typing[other + '>' + me.phone] < 4000) });
+    return sendJson(res, 200, { messages: msgs, other: ou ? pubUser(ou, me.phone) : null, typing: !!(db.typing[other + '>' + me.phone] && Date.now() - db.typing[other + '>' + me.phone] < 4000) });
   }
   if (p === '/api/messages' && req.method === 'POST') return readBody(req, b => {
     const to = String(b.to || '');
@@ -209,6 +270,8 @@ const server = http.createServer((req, res) => {
       group = db.groups.find(x => x.id === groupId);
       if (!group || group.members.indexOf(me.phone) < 0) return sendJson(res, 404, { error: 'المجموعة غير موجودة' });
     } else if (!db.users[to]) return sendJson(res, 400, { error: 'هذا الشخص غير مسجّل بعد' });
+    if (!group && isBlockedBy(me, to)) return sendJson(res, 403, { error: 'لقد حظرت هذا الشخص. ألغِ الحظر من الإعدادات ← الخصوصية حتى تراسله.' });
+    if (!group && isBlockedBy(db.users[to], me.phone)) return sendJson(res, 403, { error: 'لا يمكنك مراسلة هذا الشخص' });
     if (type === 'text' && !text) return sendJson(res, 400, { error: 'اكتب رسالة أولًا' });
     if (type === 'image') {
       if (data.indexOf('data:image/') !== 0) return sendJson(res, 400, { error: 'الصورة غير صالحة' });
@@ -224,12 +287,15 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, { message: pubMsg(m, me.phone) });
   });
   if (p === '/api/typing' && req.method === 'POST') return readBody(req, b => {
+    if (!b.group && eitherBlocked(me.phone, String(b.to || ''))) return sendJson(res, 200, { ok: true });
     db.typing[me.phone + '>' + (b.group ? 'group:' + String(b.group) : String(b.to || ''))] = Date.now();
     sendJson(res, 200, { ok: true });
   });
   if (p === '/api/call/start' && req.method === 'POST') return readBody(req, b => {
     const to = String(b.to || '');
     if (!db.users[to]) return sendJson(res, 400, { error: 'هذا الشخص غير مسجّل بعد' });
+    if (isBlockedBy(me, to)) return sendJson(res, 403, { error: 'لقد حظرت هذا الشخص. ألغِ الحظر من الإعدادات ← الخصوصية حتى تتصل به.' });
+    if (isBlockedBy(db.users[to], me.phone)) return sendJson(res, 403, { error: 'لا يمكنك الاتصال بهذا الشخص' });
     const call = { id: crypto.randomBytes(8).toString('hex'), from: me.phone, to, type: b.type === 'video' ? 'video' : 'voice', offer: b.offer || null, answer: null, candidates: {}, status: 'ringing', at: Date.now() };
     call.candidates[me.phone] = []; call.candidates[to] = [];
     db.calls.push(call); db.callLogs.push({ id: call.id, from: me.phone, to: to, type: call.type, at: call.at, status: 'ringing', durationSec: 0 }); save();
@@ -237,7 +303,7 @@ const server = http.createServer((req, res) => {
   });
   if (p === '/api/call/incoming') {
     expireCalls();
-    const c = db.calls.filter(x => x.to === me.phone && x.status === 'ringing' && Date.now() - x.at < 60000).pop();
+    const c = db.calls.filter(x => x.to === me.phone && x.status === 'ringing' && Date.now() - x.at < 60000 && !eitherBlocked(me.phone, x.from)).pop();
     if (!c) return sendJson(res, 200, { call: null });
     const caller = db.users[c.from];
     return sendJson(res, 200, { call: { id: c.id, from: c.from, type: c.type, offer: c.offer, callerName: caller ? caller.name : c.from } });
@@ -314,15 +380,15 @@ const server = http.createServer((req, res) => {
     }
     const st = { id: crypto.randomBytes(8).toString('hex'), from: me.phone, type: type, text: text, data: type === 'text' ? '' : data, mime: mime, duration: type === 'video' ? duration : 0, at: Date.now() };
     db.statuses.push(st); save();
-    sendJson(res, 200, { status: pubStatus(st) });
+    sendJson(res, 200, { status: pubStatus(st, me.phone) });
   });
   if (p === '/api/status' && req.method === 'GET') {
     const now = Date.now();
     const before = db.statuses.length;
     db.statuses = db.statuses.filter(x => now - x.at < 86400000);
     if (db.statuses.length !== before) save();
-    const mine = db.statuses.filter(x => x.from === me.phone).map(pubStatus).sort((a, b) => b.at - a.at);
-    const others = db.statuses.filter(x => x.from !== me.phone).map(pubStatus).sort((a, b) => b.at - a.at);
+    const mine = db.statuses.filter(x => x.from === me.phone).map(x => pubStatus(x, me.phone)).sort((a, b) => b.at - a.at);
+    const others = db.statuses.filter(x => x.from !== me.phone && canSee(db.users[x.from], me.phone, 'status')).map(x => pubStatus(x, me.phone)).sort((a, b) => b.at - a.at);
     return sendJson(res, 200, { mine: mine, others: others, badges: badgesFor(me) });
   }
   if (p === '/api/status/delete' && req.method === 'POST') return readBody(req, b => {
@@ -334,7 +400,7 @@ const server = http.createServer((req, res) => {
     expireCalls();
     const list = db.callLogs.filter(x => x.from === me.phone || x.to === me.phone).map(x => {
       const peer = x.from === me.phone ? x.to : x.from;
-      return { id: x.id, peer: peer, peerName: x.title || (db.users[peer] || {}).name || peer, peerAvatar: (db.users[peer] || {}).avatar || '', group: !!x.group, direction: x.from === me.phone ? 'outgoing' : 'incoming', type: x.type, status: x.status, at: x.at, durationSec: x.durationSec || 0 };
+      return { id: x.id, peer: peer, peerName: x.title || (db.users[peer] || {}).name || peer, peerAvatar: canSee(db.users[peer], me.phone, 'avatar') ? ((db.users[peer] || {}).avatar || '') : '', group: !!x.group, direction: x.from === me.phone ? 'outgoing' : 'incoming', type: x.type, status: x.status, at: x.at, durationSec: x.durationSec || 0 };
     }).sort((a, b) => b.at - a.at).slice(0, 100);
     return sendJson(res, 200, { calls: list, badges: badgesFor(me) });
   }
@@ -344,7 +410,7 @@ const server = http.createServer((req, res) => {
     save();
     sendJson(res, 200, { ok: true, badges: badgesFor(me) });
   });
-  if (p === '/api/summary') return sendJson(res, 200, { me: pubUser(me), badges: badgesFor(me) });
+  if (p === '/api/summary') return sendJson(res, 200, { me: pubUser(me, me.phone), settings: pubSettings(me), badges: badgesFor(me) });
   if (p === '/api/profile' && req.method === 'POST') return readBody(req, b => {
     if (b.name !== undefined) {
       const name = String(b.name || '').trim().slice(0, 60);
@@ -357,8 +423,71 @@ const server = http.createServer((req, res) => {
       if (avatar.length > 400000) return sendJson(res, 400, { error: 'الصورة الشخصية كبيرة جدًا، جرّب صورة أصغر' });
       me.avatar = avatar;
     }
+    if (b.about !== undefined) ensureSettings(me).about = String(b.about || '').trim().slice(0, 140);
     save();
-    sendJson(res, 200, { user: pubUser(me) });
+    sendJson(res, 200, { user: pubUser(me, me.phone), settings: pubSettings(me) });
+  });
+  if (p === '/api/settings' && req.method === 'GET') {
+    const st = pubSettings(me);
+    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: u.name, avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
+    return sendJson(res, 200, { settings: st, user: pubUser(me, me.phone), blocked: blockedList });
+  }
+  if (p === '/api/settings' && req.method === 'POST') return readBody(req, b => {
+    const st = ensureSettings(me);
+    if (b.about !== undefined) st.about = String(b.about || '').trim().slice(0, 140);
+    if (b.privacy && typeof b.privacy === 'object') {
+      ['lastSeen', 'online', 'avatar', 'status'].forEach(k => {
+        if (b.privacy[k] !== undefined) {
+          if (['everyone', 'contacts', 'nobody'].indexOf(b.privacy[k]) < 0) return;
+          st.privacy[k] = b.privacy[k];
+        }
+      });
+      if (typeof b.privacy.readReceipts === 'boolean') st.privacy.readReceipts = b.privacy.readReceipts;
+    }
+    if (b.notifications && typeof b.notifications === 'object') {
+      if (typeof b.notifications.sound === 'boolean') st.notifications.sound = b.notifications.sound;
+      if (typeof b.notifications.vibration === 'boolean') st.notifications.vibration = b.notifications.vibration;
+    }
+    if (b.appearance && ['light', 'dark', 'system'].indexOf(b.appearance.theme) >= 0) st.appearance.theme = b.appearance.theme;
+    if (b.language !== undefined) st.language = String(b.language || 'ar').slice(0, 10);
+    save();
+    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: u.name, avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
+    sendJson(res, 200, { settings: pubSettings(me), user: pubUser(me, me.phone), blocked: blockedList });
+  });
+  if (p === '/api/block' && req.method === 'POST') return readBody(req, b => {
+    const phone = String(b.phone || '');
+    if (!db.users[phone]) return sendJson(res, 400, { error: 'هذا الشخص غير مسجّل بعد' });
+    if (phone === me.phone) return sendJson(res, 400, { error: 'لا يمكنك حظر نفسك' });
+    const st = ensureSettings(me);
+    const wantBlock = b.blocked !== false;
+    if (wantBlock && st.blocked.indexOf(phone) < 0) st.blocked.push(phone);
+    if (!wantBlock) st.blocked = st.blocked.filter(x => x !== phone);
+    save();
+    const blockedList = st.blocked.filter(ph => db.users[ph]).map(ph => { const u = db.users[ph]; return { phone: ph, name: u.name, avatar: canSee(u, me.phone, 'avatar') ? (u.avatar || '') : '' }; });
+    sendJson(res, 200, { ok: true, blocked: wantBlock, settings: pubSettings(me), blockedList: blockedList });
+  });
+  if (p === '/api/account/change-pin' && req.method === 'POST') return readBody(req, b => {
+    if (me.pinHash !== hashPin(me.phone, String(b.currentPin || ''))) return sendJson(res, 400, { error: 'الرمز السري الحالي غلط' });
+    const np = String(b.newPin || '');
+    if (!/^[0-9]{4}$/.test(np)) return sendJson(res, 400, { error: 'الرمز السري الجديد لازم يكون 4 أرقام' });
+    me.pinHash = hashPin(me.phone, np);
+    me.token = crypto.randomBytes(24).toString('hex');
+    save();
+    sendJson(res, 200, { ok: true, token: me.token });
+  });
+  if (p === '/api/account/delete' && req.method === 'POST') return readBody(req, b => {
+    if (me.pinHash !== hashPin(me.phone, String(b.pin || ''))) return sendJson(res, 400, { error: 'الرمز السري غلط، لم يتم حذف الحساب' });
+    const phone = me.phone;
+    delete db.users[phone];
+    db.messages = db.messages.filter(m => m.from !== phone && m.to !== phone);
+    db.statuses = db.statuses.filter(x => x.from !== phone);
+    db.calls = db.calls.filter(c => c.from !== phone && c.to !== phone);
+    db.callLogs = db.callLogs.filter(c => c.from !== phone && c.to !== phone);
+    db.groups.forEach(g => { g.members = g.members.filter(ph => ph !== phone); });
+    db.groups = db.groups.filter(g => g.members.length > 0);
+    Object.keys(db.typing).forEach(k => { if (k.indexOf(phone + '>') === 0) delete db.typing[k]; });
+    save();
+    sendJson(res, 200, { ok: true, deleted: true });
   });
   if (p === '/api/gcall/start' && req.method === 'POST') return readBody(req, b => {
     expireGroupCalls();
@@ -370,7 +499,8 @@ const server = http.createServer((req, res) => {
       g.members.forEach(ph => { if (db.users[ph] && members.indexOf(ph) < 0) members.push(ph); });
       if (!title) title = g.name;
     }
-    (Array.isArray(b.members) ? b.members : []).forEach(ph => { ph = String(ph); if (db.users[ph] && members.indexOf(ph) < 0) members.push(ph); });
+    (Array.isArray(b.members) ? b.members : []).forEach(ph => { ph = String(ph); if (db.users[ph] && members.indexOf(ph) < 0 && !eitherBlocked(me.phone, ph)) members.push(ph); });
+    members = members.filter(ph => ph === me.phone || !eitherBlocked(me.phone, ph));
     if (members.length < 2) return sendJson(res, 400, { error: 'اختر شخصًا واحدًا على الأقل للمكالمة الجماعية' });
     if (members.length > 6) return sendJson(res, 400, { error: 'المكالمة الجماعية لستة أشخاص كحد أقصى' });
     const c = { id: crypto.randomBytes(8).toString('hex'), host: me.phone, type: b.type === 'video' ? 'video' : 'voice', title: title, members: members, joined: {}, left: {}, signals: [], status: 'ringing', at: Date.now() };
@@ -383,7 +513,7 @@ const server = http.createServer((req, res) => {
   });
   if (p === '/api/gcall/incoming') {
     expireGroupCalls();
-    const c = db.groupCalls.filter(x => (x.status === 'ringing' || x.status === 'active') && x.members.indexOf(me.phone) >= 0 && x.host !== me.phone && !(x.joined && x.joined[me.phone]) && !(x.left && x.left[me.phone]) && Date.now() - x.at < 120000).pop();
+    const c = db.groupCalls.filter(x => (x.status === 'ringing' || x.status === 'active') && x.members.indexOf(me.phone) >= 0 && x.host !== me.phone && !eitherBlocked(me.phone, x.host) && !(x.joined && x.joined[me.phone]) && !(x.left && x.left[me.phone]) && Date.now() - x.at < 120000).pop();
     if (!c) return sendJson(res, 200, { call: null });
     return sendJson(res, 200, { call: pubGroupCall(c, me.phone) });
   }
@@ -392,6 +522,7 @@ const server = http.createServer((req, res) => {
     const c = db.groupCalls.find(x => x.id === b.id && x.members.indexOf(me.phone) >= 0);
     if (!c) return sendJson(res, 404, { error: 'المكالمة الجماعية غير موجودة' });
     if (c.status === 'ended') return sendJson(res, 400, { error: 'انتهت هذه المكالمة الجماعية' });
+    if (c.host !== me.phone && eitherBlocked(me.phone, c.host)) return sendJson(res, 403, { error: 'لا يمكنك الانضمام لهذه المكالمة' });
     const joined = Object.keys(c.joined || {}).filter(ph => !(c.left && c.left[ph]));
     if (!c.joined[me.phone] && joined.length >= 6) return sendJson(res, 400, { error: 'المكالمة ممتلئة، ستة أشخاص كحد أقصى' });
     if (!c.joined) c.joined = {}; if (!c.left) c.left = {};
@@ -457,8 +588,8 @@ body{margin:0;background:#d9dbd5;color:#111b21}
 button{cursor:pointer;touch-action:manipulation;border:none;background:none;font-family:inherit;color:inherit}
 input,textarea{font-family:inherit}
 .hidden{display:none!important}
-#toast{position:fixed;bottom:96px;right:16px;left:16px;background:#111b21;color:#fff;padding:13px 16px;border-radius:12px;text-align:center;z-index:120;display:none;font-size:15px;box-shadow:0 4px 18px rgba(0,0,0,.3)}
-#errbar{position:fixed;top:0;right:0;left:0;background:#c62828;color:#fff;padding:12px;text-align:center;z-index:130;display:none;font-weight:700}
+#toast{pointer-events:none;position:fixed;bottom:96px;right:16px;left:16px;background:#111b21;color:#fff;padding:13px 16px;border-radius:12px;text-align:center;z-index:120;display:none;font-size:15px;box-shadow:0 4px 18px rgba(0,0,0,.3)}
+#errbar{pointer-events:none;position:fixed;top:0;right:0;left:0;background:#c62828;color:#fff;padding:12px;text-align:center;z-index:130;display:none;font-weight:700}
 .wrap{max-width:520px;margin:0 auto;min-height:100vh;background:#fff;display:flex;flex-direction:column;position:relative;box-shadow:0 0 24px rgba(0,0,0,.15)}
 .hdr{background:linear-gradient(135deg,#075e54,#128c7e);color:#fff;padding:13px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:40}
 .hdr h1{font-size:21px;margin:0;flex:1}
@@ -536,6 +667,9 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 .sendbtn{width:50px;height:50px;border-radius:50%;background:#25d366;color:#fff;font-size:20px;flex:none;box-shadow:0 2px 8px rgba(37,211,102,.5)}
 .compbtn{width:44px;height:44px;border-radius:50%;background:#fff;font-size:21px;flex:none;display:flex;align-items:center;justify-content:center}
 .compbtn.rec{background:#e53935;color:#fff;animation:pulse 1s infinite}
+#micBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.sheet:not(.open),.overlay:not(.open),#callui:not(.open),#statusRec:not(.open){display:none!important;pointer-events:none!important}
+#remoteVideo,#localVideo{pointer-events:none}
 @keyframes pulse{0%{transform:scale(1)}50%{transform:scale(1.13)}100%{transform:scale(1)}}
 #emojirrow{display:none;background:#fff;padding:10px 8px;border-top:1px solid #eee;flex-wrap:wrap;gap:2px}
 #emojirrow.open{display:flex}
@@ -607,6 +741,31 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 .gctile .gname{position:absolute;bottom:8px;inset-inline-start:10px;background:rgba(0,0,0,.55);color:#fff;padding:3px 10px;border-radius:12px;font-size:13px;font-weight:700;z-index:2}
 #callui.gc .callinfo{margin-top:6px}
 #callui.gc #callAvatar{display:none}
+.setsec{background:#fff;border-top:8px solid #f0f2f5;padding:16px}
+.setsec h3{margin:2px 0 6px;color:#075e54;font-size:18px}
+.setsec .hint{color:#667781;font-size:13px;line-height:1.7;margin-bottom:8px}
+.setrow{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #f0f2f5}
+.setrow .lab{flex:1;font-weight:700}
+.setrow .sub2{color:#667781;font-size:13px;font-weight:400;margin-top:2px;line-height:1.6}
+.setrow select{padding:11px 10px;border:1.5px solid #d9dee2;border-radius:12px;font-size:15px;background:#fff;font-family:inherit;max-width:46%}
+.setrow input[type=checkbox]{width:26px;height:26px;accent-color:#25d366;flex:none}
+body.dark{background:#0b141a;color:#e9edef}
+body.dark .wrap,body.dark .contact,body.dark .setsec,body.dark .sheetbox,body.dark #tabbar,body.dark .ccitem{background:#111b21;color:#e9edef}
+body.dark .contact{border-bottom-color:#222d34}
+body.dark .setsec{border-top-color:#0b141a}
+body.dark .setrow{border-bottom-color:#222d34}
+body.dark .setsec h3,body.dark .panel h3.sec{color:#25d366}
+body.dark .field,body.dark .setrow select,body.dark .sheetbox input[type=text],body.dark .sheetbox .sinput,body.dark .statuspost textarea{background:#1f2c34;color:#e9edef;border-color:#2a3942}
+body.dark .searchbar,body.dark .composer,body.dark .tabs,body.dark .statuspost{background:#1f2c34}
+body.dark .searchbar input,body.dark .composer input,body.dark .compbtn{background:#2a3942;color:#e9edef}
+body.dark .chatbg{background:#0b141a}
+body.dark .bubble.them{background:#1f2c34;color:#e9edef}
+body.dark .bubble.me{background:#005c4b;color:#e9edef}
+body.dark .bigbtn.grey{background:#1f2c34;color:#e9edef}
+body.dark .statusbtns button{background:#1f2c34;color:#25d366}
+body.dark .empty,body.dark .credit,body.dark .setsec .hint,body.dark .setrow .sub2{color:#8696a0}
+body.dark #emojirrow{background:#111b21}
+body.dark .memberitem{border-bottom-color:#222d34}
 </style></head><body>
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
@@ -652,18 +811,68 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 <div id="statusList"></div>
 </div>
 <div class="panel hidden" id="panel-profile">
-<div class="profilebox">
+<div class="profilebox" style="padding-bottom:8px">
 <div class="avatar" id="profAvatar">؟</div>
 <div class="statusbtns" style="max-width:360px;margin:12px auto 4px"><button type="button" onclick="pickAvatar()">📷 تغيير الصورة الشخصية</button><button type="button" id="removeAvatarBtn" onclick="removeAvatar()">حذف الصورة</button></div>
 <input type="file" id="avatarFile" accept="image/*" class="hidden" onchange="handleAvatar(this)">
 <h2 id="profName" style="margin:4px 0"></h2>
 <div class="phone" id="profPhone"></div>
-<label style="text-align:right">تغيير الاسم</label>
-<input class="field" id="profNameIn" placeholder="اسمك">
-<button type="button" class="bigbtn" style="padding:14px" onclick="saveProfile()">حفظ الاسم</button>
+<div id="profAbout" style="color:#667781;margin-top:4px"></div>
+</div>
+<div class="setsec"><h3>👤 الملف الشخصي</h3>
+<label>الاسم</label><input class="field" id="profNameIn" placeholder="اسمك">
+<label>نبذة عني (تظهر للآخرين حسب الخصوصية)</label><input class="field" id="profAboutIn" maxlength="140" placeholder="مثال: الحمد لله 🌿">
+<button type="button" class="bigbtn" style="padding:14px" onclick="saveProfile()">حفظ الملف الشخصي</button>
 <button type="button" class="bigbtn grey" style="padding:14px;margin-top:12px" onclick="switchTab('status')">📸 حالتي</button>
-<button type="button" class="bigbtn red" style="padding:14px;margin-top:12px" onclick="logout()">تسجيل الخروج ⎋</button>
-<div class="credit">Berjawi App — نسخة تجريبية<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+</div>
+<div class="setsec"><h3>🔒 الخصوصية</h3>
+<div class="hint">«جهات الاتصال» تعني من تبادلت معهم رسائل أو تشاركهم مجموعة.</div>
+<div class="setrow"><div class="lab">آخر ظهور<div class="sub2">من يقدر يشوف آخر وقت كنت فيه بالتطبيق</div></div><select id="privLastSeen" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
+<div class="setrow"><div class="lab">متصل الآن<div class="sub2">من يقدر يشوف إنك متصل الآن</div></div><select id="privOnline" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
+<div class="setrow"><div class="lab">الصورة الشخصية والنبذة</div><select id="privAvatar" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
+<div class="setrow"><div class="lab">الحالة<div class="sub2">من يقدر يشوف حالتك</div></div><select id="privStatus" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
+<div class="setrow"><div class="lab">علامات القراءة ✓✓ الزرقاء<div class="sub2">إذا أوقفتها، لن يرى الآخرون أنك قرأت رسائلهم ولن ترى أنت قراءتهم لرسائلك</div></div><input type="checkbox" id="privRead" onchange="savePrivacy()"></div>
+<label>🚫 المحظورون</label>
+<div class="hint">المحظور لا يقدر يراسلك ولا يتصل فيك، ولا يشوف صورتك ولا حالتك ولا آخر ظهورك. تقدر تحظر أي شخص من داخل محادثته (زر ⋮ فوق).</div>
+<div id="blockedList"></div>
+</div>
+<div class="setsec"><h3>👤 الحساب</h3>
+<div class="setrow"><div class="lab">رقم الهاتف</div><div id="accPhone" style="direction:ltr;font-weight:800"></div></div>
+<label>تغيير الرمز السري — الرمز الحالي</label><input class="field" id="pinCur" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
+<label>الرمز السري الجديد (4 أرقام)</label><input class="field" id="pinNew" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
+<button type="button" class="bigbtn" style="padding:14px" onclick="changePin()">تغيير الرمز السري</button>
+<label style="color:#e53935">حذف الحساب نهائيًا</label>
+<div class="hint">بينحذف حسابك ورسائلك وحالاتك. اكتب رمزك السري للتأكيد.</div>
+<input class="field" id="pinDel" inputmode="numeric" maxlength="4" type="password" placeholder="رمزك السري">
+<button type="button" class="bigbtn red" style="padding:14px" onclick="deleteAccount()">حذف حسابي نهائيًا</button>
+</div>
+<div class="setsec"><h3>🔔 الإشعارات</h3>
+<div class="setrow"><div class="lab">صوت التنبيه<div class="sub2">صوت عند وصول رسالة أو مكالمة والتطبيق مفتوح</div></div><input type="checkbox" id="notifSound" onchange="saveNotifs()"></div>
+<div class="setrow"><div class="lab">الاهتزاز<div class="sub2">اهتزاز الهاتف عند المكالمات الواردة</div></div><input type="checkbox" id="notifVib" onchange="saveNotifs()"></div>
+</div>
+<div class="setsec"><h3>🎨 المظهر</h3>
+<div class="setrow"><div class="lab">الوضع</div><select id="themeSel" onchange="saveTheme()"><option value="light">فاتح ☀️</option><option value="dark">داكن 🌙</option><option value="system">حسب النظام</option></select></div>
+</div>
+<div class="setsec"><h3>🌐 اللغة</h3>
+<div class="setrow"><div class="lab">لغة التطبيق</div><select id="langSel" onchange="saveLang()"><option value="ar">العربية</option></select></div>
+<div class="hint">العربية هي اللغة المتوفرة حاليًا في النسخة التجريبية، ولغات أخرى جاية لاحقًا.</div>
+</div>
+<div class="setsec"><h3>❓ المساعدة</h3>
+<div class="hint" style="font-size:15px;color:inherit">
+• <b>الرسالة الصوتية:</b> اضغط مطولًا على 🎤 وتكلم ثم اتركه للإرسال، أو انقر مرة للتسجيل وانقر ⏹ للإرسال.<br>
+• <b>إذا ما اشتغل الميكروفون أو الكاميرا:</b> اسمح بالإذن من إعدادات الهاتف ← التطبيقات ← Berjawi App ← الأذونات، وفعّل الميكروفون والكاميرا.<br>
+• <b>المكالمات</b> تحتاج إنترنت ورابطًا آمنًا HTTPS، والطرف الثاني لازم يكون مسجّلًا بنفس الرابط.<br>
+• <b>الحظر:</b> افتح محادثة الشخص واضغط ⋮ فوق ← حظر.<br>
+• النسخة تجريبية: الحسابات ممكن تنمسح عند تحديث الخادم المجاني، سجّل من جديد بنفس رقمك.
+</div>
+</div>
+<div class="setsec"><h3>ℹ️ حول التطبيق</h3>
+<div class="hint" style="font-size:15px;color:inherit;text-align:center">
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 4 (تجريبي)<br>
+محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
+صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
+</div>
+<button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
 <div class="credit">صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
@@ -672,25 +881,26 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
 <button type="button" class="tabbtn" id="tabbtn-contacts" onclick="switchTab('contacts')"><span class="tabbadge" id="badge-contacts"></span><span class="ic">👥</span>جهات الاتصال</button>
 <button type="button" class="tabbtn" id="tabbtn-status" onclick="switchTab('status')"><span class="tabbadge" id="badge-status"></span><span class="ic">⭕</span>الحالة</button>
-<button type="button" class="tabbtn" id="tabbtn-profile" onclick="switchTab('profile')"><span class="tabbadge" id="badge-profile"></span><span class="ic">👤</span>حسابي</button>
+<button type="button" class="tabbtn" id="tabbtn-profile" onclick="switchTab('profile')"><span class="tabbadge" id="badge-profile"></span><span class="ic">⚙️</span>الإعدادات</button>
 </div>
 </div>
 <div id="chatview" class="hidden">
 <div class="hdr"><button type="button" class="backbtn" onclick="closeChat()">→</button><div class="avatar" id="chatAvatar">؟</div><div style="flex:1;min-width:0"><div id="chatName" style="font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="sub" id="chatStatus" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div></div>
-<span id="hdrCallBtns"><button type="button" class="iconbtn" onclick="startCall('video')" title="مكالمة فيديو">🎥</button><button type="button" class="iconbtn" onclick="startCall('voice')" title="مكالمة صوتية">📞</button></span></div>
+<span id="hdrCallBtns"><button type="button" class="iconbtn" onclick="startCall('video')" title="مكالمة فيديو">🎥</button><button type="button" class="iconbtn" onclick="startCall('voice')" title="مكالمة صوتية">📞</button><button type="button" class="iconbtn" onclick="openChatMenu()" title="خيارات المحادثة">⋮</button></span></div>
 <div class="chatbg" id="msgs"></div>
-<div id="recbar"><span>🔴 جارٍ التسجيل <span id="recTimer">0:00</span></span><button type="button" onclick="stopRecord(true)" style="margin-inline-start:auto">إرسال ✓</button><button type="button" onclick="stopRecord(false)">إلغاء ✕</button></div>
+<div id="recbar"><span>🔴 جارٍ التسجيل <span id="recTimer">0:00</span> — اترك الزر للإرسال أو انقر ⏹</span><button type="button" onclick="stopRecord(true)" style="margin-inline-start:auto">إرسال ✓</button><button type="button" onclick="stopRecord(false)">إلغاء ✕</button></div>
 <div id="emojirrow"></div>
 <div class="composer">
 <button type="button" class="compbtn" onclick="toggleEmoji()" title="إيموجي">😊</button>
 <button type="button" class="compbtn" onclick="pickImage()" title="صورة">📷</button>
 <input id="msgIn" placeholder="اكتب رسالة…" oninput="onTyping()" onkeydown="if(event.key==='Enter')sendMsg()">
-<button type="button" class="compbtn" id="micBtn" onclick="toggleRecord()" title="رسالة صوتية">🎤</button>
+<button type="button" class="compbtn" id="micBtn" title="اضغط مطولًا أو انقر للتسجيل" aria-label="تسجيل رسالة صوتية">🎤</button>
 <button type="button" class="sendbtn" onclick="sendMsg()" title="إرسال">➤</button>
 </div>
 <input type="file" id="imgFile" accept="image/*" class="hidden" onchange="handleImage(this)">
 </div>
 </div>
+<div class="sheet" id="chatmenusheet" onclick="if(event.target===this)closeChatMenu()"><div class="sheetbox"><h3 id="chatMenuTitle">خيارات المحادثة</h3><div id="chatMenuBody"></div><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="closeChatMenu()">إلغاء</button></div></div>
 <div class="sheet" id="ccsheet" onclick="if(event.target===this)closeCc()"><div class="sheetbox"><h3>اختر البلد</h3><input type="text" id="ccSearch" placeholder="ابحث عن بلد… مثال: ألمانيا أو 49" oninput="renderCc()"><div class="cclist" id="ccList"></div></div></div>
 <div class="sheet" id="groupsheet" onclick="if(event.target===this)closeGroupSheet()"><div class="sheetbox"><h3>مجموعة جديدة 👥</h3><input type="text" id="groupNameIn" placeholder="اسم المجموعة… مثال: العائلة"><label>اختر الأعضاء</label><div id="groupMembers"></div><button type="button" class="bigbtn" onclick="createGroup()">إنشاء المجموعة</button><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="closeGroupSheet()">إلغاء</button></div></div>
 <div class="sheet" id="gcallsheet" onclick="if(event.target===this)closeGCallSheet()"><div class="sheetbox"><h3>مكالمة جماعية 📞</h3><div style="color:#667781;margin-bottom:8px">اختر حتى 5 أشخاص معك (المجموع 6 كحد أقصى)</div><label>اختر المشاركين</label><div id="gcallMembers"></div><div class="statusbtns"><button type="button" onclick="startSelectedGCall('voice')">📞 مكالمة صوتية</button><button type="button" onclick="startSelectedGCall('video')">🎥 مكالمة فيديو</button></div><button type="button" class="bigbtn grey" style="margin-top:10px" onclick="closeGCallSheet()">إلغاء</button></div></div>
@@ -711,6 +921,7 @@ label{font-weight:700;display:block;margin:14px 0 7px}
 window.onerror=function(m){var e=document.getElementById('errbar');e.style.display='block';e.textContent='حدث خطأ، حدّث الصفحة وحاول مرة أخرى';};
 var COUNTRIES=[['لبنان','+961','🇱🇧'],['ألمانيا','+49','🇩🇪'],['سوريا','+963','🇸🇾'],['فلسطين','+970','🇵🇸'],['الأردن','+962','🇯🇴'],['مصر','+20','🇪🇬'],['السعودية','+966','🇸🇦'],['الإمارات','+971','🇦🇪'],['قطر','+974','🇶🇦'],['الكويت','+965','🇰🇼'],['العراق','+964','🇮🇶'],['تركيا','+90','🇹🇷'],['فرنسا','+33','🇫🇷'],['بريطانيا','+44','🇬🇧'],['أمريكا','+1','🇺🇸'],['كندا','+1','🇨🇦'],['أستراليا','+61','🇦🇺'],['السويد','+46','🇸🇪'],['هولندا','+31','🇳🇱'],['بلجيكا','+32','🇧🇪'],['النمسا','+43','🇦🇹'],['سويسرا','+41','🇨🇭'],['إيطاليا','+39','🇮🇹'],['إسبانيا','+34','🇪🇸'],['اليونان','+30','🇬🇷'],['المغرب','+212','🇲🇦'],['الجزائر','+213','🇩🇿'],['تونس','+216','🇹🇳'],['ليبيا','+218','🇱🇾'],['اليمن','+967','🇾🇪'],['عُمان','+968','🇴🇲'],['البحرين','+973','🇧🇭'],['السودان','+249','🇸🇩'],['البرازيل','+55','🇧🇷'],['اليابان','+81','🇯🇵'],['الصين','+86','🇨🇳'],['الهند','+91','🇮🇳'],['روسيا','+7','🇷🇺'],['أوكرانيا','+380','🇺🇦'],['بولندا','+48','🇵🇱']];
 var EMOJIS=['😀','😂','🤣','😊','😍','😘','😎','🤔','😢','😭','😮','😴','🥰','😇','🙏','👍','👎','👏','🙌','💪','❤️','💚','🔥','🎉','🌹','🌿','☀️','⭐','✅','💯','🇱🇧','☕','🍰','🎂','🚗','✈️','🏠','📞','💬','👋'];
+var mySettings=null,blockedUsers=[],chatBlocked=false,lastChatBadge=0;
 var token='',me=null,isNew=1,cc='+961',contacts=[],groups=[],chatWith=null,chatName='',chatGroup=null,chatGroupName='',lastTypingSent=0,currentTab='chats',callHistory=[],statusData={mine:[],others:[]},lastMsgs=[],reactMsgId=null,badges={chats:0,calls:0,status:0};
 try{token=localStorage.getItem('chatToken')||'';}catch(e){}
 function $(id){return document.getElementById(id);}
@@ -722,7 +933,7 @@ function avatarHtml(name,avatar,extra,online){
   return h+'</div>';
 }
 function contactAvatar(phone){var a='';contacts.forEach(function(c){if(c.phone===phone)a=c.avatar||'';});if(me&&me.phone===phone)a=me.avatar||'';return a;}
-function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';setTimeout(function(){t.style.display='none';},3400);}
+var toastTimer=null;function toast(m,ms){var t=$('toast');t.textContent=m;t.style.display='block';if(toastTimer)clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.style.display='none';},ms||3400);}
 function api(path,method,body){
   var opt={method:method||'GET',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token}};
   if(body)opt.body=JSON.stringify(body);
@@ -744,15 +955,132 @@ function doAuth(){
   var btn=$('authBtn');btn.disabled=true;btn.textContent='جارٍ الاتصال… انتظر لحظة';
   var body={name:$('inName').value.trim(),cc:cc,phone:$('inPhone').value.trim(),pin:$('inPin').value.trim()};
   api(isNew?'/api/register':'/api/login','POST',body).then(function(j){
-    token=j.token;me=j.user;
+    token=j.token;me=j.user;if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
     try{localStorage.setItem('chatToken',token);}catch(e){}
     btn.disabled=false;setTab(isNew);showHome();
   }).catch(function(e){btn.disabled=false;setTab(isNew);toast(e.message);});
 }
+
+function applyTheme(theme){
+  var dark=theme==='dark'||(theme==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.body.className=dark?'dark':'';
+  try{localStorage.setItem('berjawiTheme',theme||'light');}catch(e){}
+}
+function beep(){
+  if(!mySettings||!mySettings.notifications||!mySettings.notifications.sound)return;
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+    var ctx=beep._ctx||(beep._ctx=new AC());
+    var o=ctx.createOscillator(),g=ctx.createGain();
+    o.frequency.value=880;g.gain.value=0.08;o.connect(g);g.connect(ctx.destination);
+    o.start();o.stop(ctx.currentTime+0.18);
+  }catch(e){}
+}
+function vibrateCall(){
+  if(mySettings&&mySettings.notifications&&!mySettings.notifications.vibration)return;
+  beep();vibrateCall();
+}
+function renderSettings(){
+  if(!mySettings)return;
+  var pr=mySettings.privacy||{};
+  $('privLastSeen').value=pr.lastSeen||'everyone';
+  $('privOnline').value=pr.online||'everyone';
+  $('privAvatar').value=pr.avatar||'everyone';
+  $('privStatus').value=pr.status||'everyone';
+  $('privRead').checked=pr.readReceipts!==false;
+  $('notifSound').checked=!mySettings.notifications||mySettings.notifications.sound!==false;
+  $('notifVib').checked=!mySettings.notifications||mySettings.notifications.vibration!==false;
+  $('themeSel').value=(mySettings.appearance&&mySettings.appearance.theme)||'light';
+  $('langSel').value=mySettings.language||'ar';
+  if(document.activeElement!==$('profAboutIn'))$('profAboutIn').value=mySettings.about||'';
+  $('profAbout').textContent=mySettings.about||'';
+  if(me)$('accPhone').textContent=me.phone;
+  renderBlocked();
+}
+function renderBlocked(){
+  var h='';
+  (blockedUsers||[]).forEach(function(u){
+    h+='<div class="setrow">'+avatarHtml(u.name,u.avatar,'',null)+'<div class="lab">'+esc(u.name)+'<div class="sub2" style="direction:ltr;text-align:right">'+esc(u.phone)+'</div></div>';
+    h+='<button type="button" class="roundbtn" style="width:auto;padding:0 16px;border-radius:22px;font-weight:800" onclick="unblockUser(\\''+esc(u.phone)+'\\')">إلغاء الحظر</button></div>';
+  });
+  $('blockedList').innerHTML=h||'<div class="hint">لا يوجد أشخاص محظورون.</div>';
+}
+function loadSettings(){
+  if(!token)return;
+  api('/api/settings').then(function(j){
+    mySettings=j.settings;blockedUsers=j.blocked||[];if(j.user)me=j.user;
+    applyTheme(mySettings.appearance&&mySettings.appearance.theme);
+    updateMeUI();renderSettings();
+  }).catch(function(){});
+}
+function saveSettings(partial,msg){
+  return api('/api/settings','POST',partial).then(function(j){
+    mySettings=j.settings;blockedUsers=j.blocked||blockedUsers;if(j.user)me=j.user;
+    applyTheme(mySettings.appearance&&mySettings.appearance.theme);
+    updateMeUI();renderSettings();
+    if(msg)toast(msg);
+  }).catch(function(e){toast(e.message,8000);loadSettings();});
+}
+function savePrivacy(){
+  saveSettings({privacy:{lastSeen:$('privLastSeen').value,online:$('privOnline').value,avatar:$('privAvatar').value,status:$('privStatus').value,readReceipts:$('privRead').checked}},'تم حفظ الخصوصية 🔒');
+}
+function saveNotifs(){
+  saveSettings({notifications:{sound:$('notifSound').checked,vibration:$('notifVib').checked}},'تم حفظ الإشعارات 🔔');
+}
+function saveTheme(){applyTheme($('themeSel').value);saveSettings({appearance:{theme:$('themeSel').value}},'تم حفظ المظهر 🎨');}
+function saveLang(){saveSettings({language:$('langSel').value},'اللغة: العربية 🌐');}
+function unblockUser(phone){
+  api('/api/block','POST',{phone:phone,blocked:false}).then(function(j){
+    blockedUsers=j.blockedList||[];mySettings=j.settings||mySettings;renderSettings();loadHomeData();toast('تم إلغاء الحظر ✓');
+  }).catch(function(e){toast(e.message,8000);});
+}
+function blockUser(phone,name){
+  if(!confirm('حظر '+name+'؟ لن يقدر يراسلك ولا يتصل فيك.'))return;
+  api('/api/block','POST',{phone:phone,blocked:true}).then(function(j){
+    blockedUsers=j.blockedList||[];mySettings=j.settings||mySettings;chatBlocked=true;renderSettings();loadHomeData();toast('تم حظر '+name+' 🚫');
+  }).catch(function(e){toast(e.message,8000);});
+}
+function changePin(){
+  var cur=$('pinCur').value.trim(),nw=$('pinNew').value.trim();
+  if(!/^[0-9]{4}$/.test(nw)){toast('الرمز السري الجديد لازم يكون 4 أرقام');return;}
+  api('/api/account/change-pin','POST',{currentPin:cur,newPin:nw}).then(function(j){
+    if(j.token){token=j.token;try{localStorage.setItem('chatToken',token);}catch(e){}}
+    $('pinCur').value='';$('pinNew').value='';toast('تم تغيير الرمز السري ✓');
+  }).catch(function(e){toast(e.message,8000);});
+}
+function deleteAccount(){
+  var pin=$('pinDel').value.trim();
+  if(!confirm('متأكد؟ سيتم حذف حسابك ورسائلك وحالاتك نهائيًا ولا يمكن التراجع.'))return;
+  api('/api/account/delete','POST',{pin:pin}).then(function(){
+    toast('تم حذف الحساب. مع السلامة 👋',6000);logout();
+  }).catch(function(e){toast(e.message,8000);});
+}
+function openChatMenu(){
+  var h='';
+  if(chatGroup){
+    $('chatMenuTitle').textContent=chatGroupName||'المجموعة';
+    h+='<div class="hint" style="color:#667781;line-height:1.8">مكالمة جماعية مع أعضاء المجموعة:</div>';
+    h+='<div class="statusbtns"><button type="button" onclick="closeChatMenu();startCall(\\'voice\\')">📞 صوت</button><button type="button" onclick="closeChatMenu();startCall(\\'video\\')">🎥 فيديو</button></div>';
+  }else if(chatWith){
+    $('chatMenuTitle').textContent=chatName||chatWith;
+    var c=null;contacts.forEach(function(x){if(x.phone===chatWith)c=x;});
+    if(c&&c.about)h+='<div style="color:#667781;margin-bottom:8px">'+esc(c.about)+'</div>';
+    h+='<div style="direction:ltr;text-align:right;color:#667781;margin-bottom:10px">'+esc(chatWith)+'</div>';
+    h+='<div class="statusbtns"><button type="button" onclick="closeChatMenu();startCall(\\'voice\\')">📞 اتصال صوتي</button><button type="button" onclick="closeChatMenu();startCall(\\'video\\')">🎥 اتصال فيديو</button></div>';
+    if(chatBlocked||(c&&c.blocked)){
+      h+='<button type="button" class="bigbtn" style="padding:14px" onclick="closeChatMenu();unblockUser(\\''+esc(chatWith)+'\\');chatBlocked=false">إلغاء حظر '+esc(chatName)+'</button>';
+    }else{
+      h+='<button type="button" class="bigbtn red" style="padding:14px" onclick="closeChatMenu();blockUser(\\''+esc(chatWith)+'\\',\\''+esc(chatName)+'\\')">🚫 حظر '+esc(chatName)+'</button>';
+    }
+  }
+  $('chatMenuBody').innerHTML=h;
+  $('chatmenusheet').className='sheet open';
+}
+function closeChatMenu(){$('chatmenusheet').className='sheet';}
 function logout(){token='';me=null;chatWith=null;chatGroup=null;try{localStorage.removeItem('chatToken');}catch(e){}$('homeview').className='hidden';$('chatview').className='hidden';$('authview').className='';}
 function showHome(){
   $('authview').className='hidden';$('chatview').className='hidden';$('homeview').className='';
-  updateMeUI();switchTab(currentTab||'chats');loadHomeData();
+  updateMeUI();switchTab(currentTab||'chats');loadHomeData();loadSettings();
 }
 function updateMeUI(){
   if(!me)return;
@@ -763,6 +1091,8 @@ function updateMeUI(){
   $('profName').textContent=me.name;
   $('profPhone').textContent=me.phone;
   if(document.activeElement!==$('profNameIn'))$('profNameIn').value=me.name;
+  $('accPhone').textContent=me.phone;
+  if(mySettings){$('profAbout').textContent=mySettings.about||'';if(document.activeElement!==$('profAboutIn'))$('profAboutIn').value=mySettings.about||'';}
 }
 function fmtTime(at){if(!at)return'';var d=new Date(at);var h=d.getHours(),m=d.getMinutes();return (h<10?'0':'')+h+':'+(m<10?'0':'')+m;}
 function fmtWhen(at){
@@ -807,13 +1137,16 @@ function switchTab(name){
   if(name==='calls'){loadCalls();api('/api/seen','POST',{what:'calls'}).then(function(j){setBadges(j.badges);}).catch(function(){});}
   if(name==='status'){loadStatus();api('/api/seen','POST',{what:'status'}).then(function(j){setBadges(j.badges);}).catch(function(){});}
   if(name==='chats'||name==='contacts')loadHomeData();
-  if(name==='profile')updateMeUI();
+  if(name==='profile'){updateMeUI();loadSettings();}
   window.scrollTo(0,0);
 }
 function loadHomeData(){
   if(!token)return;
   api('/api/contacts').then(function(j){
     contacts=j.contacts||[];groups=j.groups||[];me=j.me;
+    if(j.settings&&!mySettings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
+    if(j.badges&&j.badges.chats>lastChatBadge&&lastChatBadge>=0&&token)beep();
+    if(j.badges)lastChatBadge=j.badges.chats||0;
     updateMeUI();setBadges(j.badges);renderChats();renderContactsTab();
   }).catch(function(){});
 }
@@ -855,7 +1188,7 @@ function renderContactsTab(){
     if(q&&c.name.indexOf(q)<0&&c.phone.indexOf(q)<0)return;
     h+='<div class="contact" data-phone="'+esc(c.phone)+'" data-name="'+esc(c.name)+'">';
     h+='<div onclick="openChat(this.parentNode)">'+avatarHtml(c.name,c.avatar,'',c.online)+'</div>';
-    h+='<div class="main" onclick="openChat(this.parentNode)"><div class="nm">'+esc(c.name)+'</div><div class="last">'+esc(c.online?'متصل الآن':(lastSeenText(c)||c.phone))+'</div></div>';
+    h+='<div class="main" onclick="openChat(this.parentNode)"><div class="nm">'+esc(c.name)+(c.blocked?' 🚫':'')+'</div><div class="last">'+esc(c.blocked?'محظور':(c.online?'متصل الآن':(lastSeenText(c)||c.about||c.phone)))+'</div></div>';
     h+='<div class="rowbtns"><button type="button" class="roundbtn" title="مكالمة فيديو" onclick="callContact(this,\\'video\\')">🎥</button><button type="button" class="roundbtn" title="مكالمة صوتية" onclick="callContact(this,\\'voice\\')">📞</button></div>';
     h+='</div>';
   });
@@ -899,7 +1232,7 @@ function enterChat(title,avatarTxt,subtitle,isGroup,avatarImg){
   setTimeout(function(){try{$('msgIn').focus();}catch(e){}},250);
 }
 function openChat(el){
-  chatWith=el.getAttribute('data-phone');chatName=el.getAttribute('data-name');chatGroup=null;
+  chatWith=el.getAttribute('data-phone');chatName=el.getAttribute('data-name');chatGroup=null;chatBlocked=false;contacts.forEach(function(c){if(c.phone===chatWith)chatBlocked=!!c.blocked;});
   enterChat(chatName,chatName.charAt(0),'',false,contactAvatar(chatWith));
 }
 function openGroupChat(el){
@@ -945,7 +1278,8 @@ function loadMsgs(scroll){
       else if(j.group)$('chatStatus').textContent=(j.group.memberNames||[]).join('، ');
     }else if(j.other){
       $('chatAvatar').innerHTML=avatarInner(j.other.name,j.other.avatar);
-      $('chatStatus').textContent=j.typing?'يكتب الآن…':lastSeenText(j.other);
+      chatBlocked=!!j.other.blocked;
+      $('chatStatus').textContent=j.typing?'يكتب الآن…':(chatBlocked?'محظور 🚫':(lastSeenText(j.other)||j.other.about||''));
     }
     var h='';
     lastMsgs.forEach(function(m){h+=bubbleHtml(m);});
@@ -1030,51 +1364,149 @@ function handleImage(input){
   img.onerror=function(){URL.revokeObjectURL(url);toast('تعذّرت قراءة الصورة، جرّب صورة أخرى');};
   img.src=url;
 }
-var recorder=null,recChunks=[],recStream=null,recStart=0,recTimerInt=null,recSend=false;
+
+function mediaErrorMessage(e,kind){
+  var name=(e&&e.name)||'';
+  var what=kind==='video'?'الكاميرا والميكروفون':(kind==='camera'?'الكاميرا':'الميكروفون');
+  var detail=name?(' ('+name+')'):'';
+  if(!window.isSecureContext)return 'لا يمكن استخدام '+what+' لأن الرابط غير آمن. افتح التطبيق من رابط HTTPS'+detail;
+  if(name==='NotAllowedError'||name==='SecurityError')return 'تم رفض إذن '+what+detail+'. اسمح به من إعدادات الهاتف: التطبيقات ← Berjawi App ← الأذونات، ثم حاول من جديد.';
+  if(name==='NotFoundError'||name==='DevicesNotFoundError')return 'لم يتم العثور على '+what+' في هذا الجهاز'+detail;
+  if(name==='NotReadableError'||name==='TrackStartError'||name==='AbortError')return what+' مشغول أو تعذّر تشغيله'+detail+'. أغلق أي تطبيق آخر يستخدمه وحاول من جديد.';
+  if(name==='OverconstrainedError'||name==='ConstraintNotSatisfiedError')return 'إعدادات '+what+' غير مدعومة في هذا الجهاز'+detail;
+  if(name==='TypeError')return 'المتصفح أو التطبيق لا يدعم الوصول إلى '+what+detail+'. جرّب تحديث التطبيق أو افتح الرابط في Chrome.';
+  return 'تعذّر تشغيل '+what+detail+((e&&e.message)?': '+e.message:'')+'. حاول من جديد.';
+}
+function showMediaError(e,kind){toast(mediaErrorMessage(e,kind),9000);}
+function gumOnce(c){return navigator.mediaDevices.getUserMedia(c);}
+function gumFallback(list){
+  if(!window.isSecureContext){var e=new Error('insecure');e.name='SecurityError';return Promise.reject(e);}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){var e2=new Error('getUserMedia unsupported');e2.name='TypeError';return Promise.reject(e2);}
+  var i=0,lastErr=null;
+  function next(){
+    if(i>=list.length)return Promise.reject(lastErr||new Error('no constraints'));
+    var c=list[i++];
+    return gumOnce(c).catch(function(err){lastErr=err;return next();});
+  }
+  return next();
+}
+function audioConstraintsList(){
+  return [
+    {audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}},
+    {audio:{echoCancellation:true}},
+    {audio:true}
+  ];
+}
+function pickRecorderMime(candidates){
+  if(typeof MediaRecorder==='undefined')return '';
+  for(var i=0;i<candidates.length;i++){
+    try{if(MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(candidates[i]))return candidates[i];}catch(e){}
+  }
+  return '';
+}
+function makeRecorder(stream,candidates,extra){
+  var mime=pickRecorderMime(candidates);
+  var opts={};if(extra)for(var k in extra)opts[k]=extra[k];
+  if(mime)opts.mimeType=mime;
+  try{return new MediaRecorder(stream,opts);}catch(e){}
+  try{return new MediaRecorder(stream,mime?{mimeType:mime}:undefined);}catch(e2){}
+  return new MediaRecorder(stream);
+}
+var recorder=null,recChunks=[],recStream=null,recStart=0,recTimerInt=null,recSend=false,recStarting=false,recStopQueued=false,recMime='';
 function toggleRecord(){
   if(recorder&&recorder.state==='recording'){stopRecord(true);return;}
+  if(recStarting){recStopQueued=true;return;}
   startRecord();
 }
+function resetRecUI(){
+  $('recbar').className='';var b=$('micBtn');if(b){b.className='compbtn';b.textContent='🎤';}
+  if(recTimerInt)clearInterval(recTimerInt);recTimerInt=null;
+}
 function startRecord(){
-  if(!chatWith&&!chatGroup)return;
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
-    toast('الرسائل الصوتية غير مدعومة في هذا المتصفح، جرّب متصفحًا حديثًا ورابطًا آمنًا HTTPS 🎤');
+  if(!chatWith&&!chatGroup){toast('افتح محادثة أولًا');return;}
+  if(recStarting||(recorder&&recorder.state==='recording'))return;
+  if(typeof MediaRecorder==='undefined'){
+    toast('التسجيل الصوتي غير مدعوم في هذا التطبيق/المتصفح (MediaRecorder). حدّث Berjawi App أو جرّب Chrome 🎤',9000);
     return;
   }
-  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
-    recStream=stream;recChunks=[];recSend=false;
-    try{recorder=new MediaRecorder(stream);}catch(e){toast('التسجيل الصوتي غير مدعوم في هذا المتصفح 🎤');stream.getTracks().forEach(function(t){t.stop();});return;}
+  recStarting=true;recStopQueued=false;
+  var b=$('micBtn');if(b)b.textContent='…';
+  gumFallback(audioConstraintsList()).then(function(stream){
+    recStarting=false;recStream=stream;recChunks=[];recSend=false;
+    try{
+      recorder=makeRecorder(stream,['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus','audio/aac'],{audioBitsPerSecond:32000});
+    }catch(e){
+      showMediaError(e,'audio');stream.getTracks().forEach(function(t){t.stop();});recStream=null;resetRecUI();return;
+    }
+    recMime=recorder.mimeType||'';
     recorder.ondataavailable=function(ev){if(ev.data&&ev.data.size)recChunks.push(ev.data);};
+    recorder.onerror=function(ev){toast('حدث خطأ أثناء التسجيل'+(ev&&ev.error&&ev.error.name?' ('+ev.error.name+')':'')+'، حاول من جديد 🎤',8000);stopRecord(false);};
     recorder.onstop=function(){
       var dur=Math.max(1,Math.round((Date.now()-recStart)/1000));
       if(recStream){recStream.getTracks().forEach(function(t){t.stop();});recStream=null;}
-      $('recbar').className='';$('micBtn').className='compbtn';$('micBtn').textContent='🎤';
-      if(recTimerInt)clearInterval(recTimerInt);recTimerInt=null;
-      var send=recSend;recorder=null;
-      if(!send||!recChunks.length)return;
-      var blob=new Blob(recChunks,{type:(recChunks[0]&&recChunks[0].type)||'audio/webm'});
+      resetRecUI();
+      var send=recSend;var mime=recMime;recorder=null;recMime='';
+      if(!send){recChunks=[];return;}
+      if(!recChunks.length){toast('لم يتم تسجيل أي صوت، اضغط مطولًا على الميكروفون وتكلم ثم اتركه 🎤',8000);return;}
+      var blobType=mime||(recChunks[0]&&recChunks[0].type)||'audio/webm';
+      var blob=new Blob(recChunks,{type:blobType});
       recChunks=[];
+      if(!blob.size){toast('التسجيل فارغ، حاول من جديد 🎤');return;}
       if(blob.size>1000000){toast('الرسالة الصوتية طويلة جدًا، سجّل رسالة أقصر 🎤');return;}
       var reader=new FileReader();
       reader.onload=function(){
         toast('جارٍ إرسال الرسالة الصوتية… 🎤');
-        sendPayload({type:'voice',data:String(reader.result||''),mime:blob.type||'audio/webm',duration:dur,text:''}).catch(function(e){toast(e.message);});
+        sendPayload({type:'voice',data:String(reader.result||''),mime:blob.type||blobType,duration:dur,text:''}).catch(function(e){toast(e.message,8000);});
       };
-      reader.onerror=function(){toast('تعذّر إرسال الرسالة الصوتية، حاول مرة أخرى');};
+      reader.onerror=function(){toast('تعذّر إرسال الرسالة الصوتية، حاول مرة أخرى',8000);};
       reader.readAsDataURL(blob);
     };
-    recorder.start();
+    try{recorder.start(250);}catch(e){
+      showMediaError(e,'audio');
+      stream.getTracks().forEach(function(t){t.stop();});recStream=null;recorder=null;resetRecUI();return;
+    }
     recStart=Date.now();
     $('recbar').className='open';$('micBtn').className='compbtn rec';$('micBtn').textContent='⏹';
     $('recTimer').textContent='0:00';
     recTimerInt=setInterval(function(){$('recTimer').textContent=fmtDur((Date.now()-recStart)/1000);},400);
     setTimeout(function(){if(recorder&&recorder.state==='recording')stopRecord(true);},120000);
-  }).catch(function(){toast('لازم تسمح بالميكروفون حتى تسجّل رسالة صوتية 🎤');});
+    if(recStopQueued){recStopQueued=false;setTimeout(function(){stopRecord(true);},350);}
+  }).catch(function(e){
+    recStarting=false;recStopQueued=false;resetRecUI();showMediaError(e,'audio');
+  });
 }
 function stopRecord(send){
   recSend=!!send;
-  if(recorder&&recorder.state==='recording'){try{recorder.stop();}catch(e){}}
-  else{$('recbar').className='';}
+  if(recStarting){recStopQueued=!!send;return;}
+  if(recorder&&recorder.state==='recording'){try{recorder.requestData&&recorder.requestData();}catch(e){}try{recorder.stop();}catch(e){resetRecUI();}}
+  else resetRecUI();
+}
+var micPointerSeen=false,micDownAt=0,micStartedByPress=false,micStoppedByPress=false;
+function bindMic(){
+  var b=$('micBtn');if(!b||b._bound)return;b._bound=true;
+  b.addEventListener('contextmenu',function(ev){ev.preventDefault();});
+  if(window.PointerEvent){
+    b.addEventListener('pointerdown',function(ev){
+      ev.preventDefault();micPointerSeen=true;micDownAt=Date.now();micStartedByPress=false;micStoppedByPress=false;
+      try{b.setPointerCapture(ev.pointerId);}catch(e){}
+      if(recorder&&recorder.state==='recording'){micStoppedByPress=true;stopRecord(true);}
+      else if(!recStarting){micStartedByPress=true;startRecord();}
+    });
+    function micUp(ev){
+      if(ev)ev.preventDefault();
+      var held=Date.now()-micDownAt;
+      // Press-and-hold: releasing after a hold sends. Short tap: keep recording (tap again to stop/send).
+      if(micStartedByPress&&held>=600)stopRecord(true);
+      micStartedByPress=false;
+    }
+    b.addEventListener('pointerup',micUp);
+    b.addEventListener('pointercancel',micUp);
+  }
+  b.addEventListener('click',function(ev){
+    // Keyboard / no-PointerEvent fallback only; pointer flow already handled it.
+    if(micPointerSeen){micPointerSeen=false;return;}
+    toggleRecord();
+  });
 }
 function loadCalls(){
   if(!token)return;
@@ -1235,27 +1667,26 @@ function recordStatusVideo(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
     toast('تصوير الفيديو غير مدعوم في هذا المتصفح، اختر فيديو من هاتفك 🎥');return;
   }
-  navigator.mediaDevices.getUserMedia({audio:true,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}}).then(function(stream){
+  gumFallback([{audio:{echoCancellation:true,noiseSuppression:true},video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}},{audio:true,video:{facingMode:'user'}},{audio:true,video:true}]).then(function(stream){
     stStream=stream;stChunks=[];stSend=false;
     $('statusRecVideo').srcObject=stream;$('statusRec').className='open';
-    var opts={videoBitsPerSecond:600000,audioBitsPerSecond:64000};
-    try{stRecorder=new MediaRecorder(stream,opts);}catch(e){try{stRecorder=new MediaRecorder(stream);}catch(e2){toast('تصوير الفيديو غير مدعوم في هذا المتصفح 🎥');stopStatusRecord(false);return;}}
+    try{stRecorder=makeRecorder(stream,['video/mp4','video/webm;codecs=vp8,opus','video/webm'],{videoBitsPerSecond:600000,audioBitsPerSecond:64000});}catch(e){toast('تصوير الفيديو غير مدعوم في هذا التطبيق/المتصفح ('+((e&&e.name)||'MediaRecorder')+') 🎥',9000);stopStatusRecord(false);return;}
     stRecorder.ondataavailable=function(ev){if(ev.data&&ev.data.size)stChunks.push(ev.data);};
     stRecorder.onstop=function(){
       var dur=Math.max(1,(Date.now()-stStart)/1000);
       if(stStream){stStream.getTracks().forEach(function(t){t.stop();});stStream=null;}
       $('statusRecVideo').srcObject=null;$('statusRec').className='';
       if(stTimerInt)clearInterval(stTimerInt);stTimerInt=null;
-      var send=stSend;stRecorder=null;
+      var send=stSend;var stMime=stRecorder?stRecorder.mimeType:'';stRecorder=null;
       if(!send||!stChunks.length)return;
-      var blob=new Blob(stChunks,{type:(stChunks[0]&&stChunks[0].type)||'video/webm'});stChunks=[];
+      var blob=new Blob(stChunks,{type:stMime||(stChunks[0]&&stChunks[0].type)||'video/webm'});stChunks=[];
       publishStatusVideo(blob,Math.min(180,dur));
     };
     stRecorder.start(1000);stStart=Date.now();
     $('statusRecTimer').textContent='0:00 / 3:00';
     stTimerInt=setInterval(function(){$('statusRecTimer').textContent=fmtDur((Date.now()-stStart)/1000)+' / 3:00';},400);
     setTimeout(function(){if(stRecorder&&stRecorder.state==='recording')stopStatusRecord(true);},180000);
-  }).catch(function(){toast('لازم تسمح بالكاميرا والميكروفون حتى تصوّر حالة فيديو 🎥');});
+  }).catch(function(e){showMediaError(e,'video');});
 }
 function stopStatusRecord(send){
   stSend=!!send;
@@ -1287,14 +1718,42 @@ function removeAvatar(){
 function saveProfile(){
   var name=$('profNameIn').value.trim();
   if(!name){toast('اكتب اسمك أولًا');return;}
-  api('/api/profile','POST',{name:name}).then(function(j){me=j.user;updateMeUI();toast('تم حفظ الاسم ✓');loadHomeData();}).catch(function(e){toast(e.message);});
+  api('/api/profile','POST',{name:name,about:$('profAboutIn').value.trim()}).then(function(j){me=j.user;if(j.settings)mySettings=j.settings;updateMeUI();renderSettings();toast('تم حفظ الملف الشخصي ✓');loadHomeData();}).catch(function(e){toast(e.message,8000);});
 }
 var pc=null,localStream=null,callId=null,callPeer='',callPeerName='',callType='voice',callTimerInt=null,callStart=0,seenCand=0,callPoll=null,muted=false,camOff=false,incomingCall=null;
 function rtcConfig(){return {iceServers:[{urls:'stun:stun.l.google.com:19302'}]};}
 function getMedia(type){
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast('المكالمات تحتاج رابطًا آمنًا HTTPS ومتصفحًا يدعم الكاميرا والميكروفون');return Promise.reject(new Error('no-media'));}
-  return navigator.mediaDevices.getUserMedia({audio:true,video:type==='video'}).catch(function(){toast('لازم تسمح بالكاميرا والميكروفون حتى تعمل المكالمة');throw new Error('denied');});
+  if(type==='video'){
+    return gumFallback([
+      {audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}},
+      {audio:true,video:{facingMode:'user'}},
+      {audio:true,video:true}
+    ]).catch(function(videoErr){
+      return gumFallback(audioConstraintsList()).then(function(stream){
+        camOff=true;
+        toast('الكاميرا غير متاحة ('+((videoErr&&videoErr.name)||'خطأ')+')، تم بدء المكالمة صوتًا فقط 📞',9000);
+        return stream;
+      },function(){throw videoErr;});
+    });
+  }
+  return gumFallback(audioConstraintsList());
 }
+var callRetryFn=null,callCloseFn=null;
+function failCall(e,retryFn,closeFn){
+  if(callPoll)clearInterval(callPoll);callPoll=null;
+  if(gc&&gc.poll)clearInterval(gc.poll);
+  if(pc){try{pc.close();}catch(err){}pc=null;}
+  if(gc)Object.keys(gc.peers||{}).forEach(function(ph){try{gc.peers[ph].close();}catch(err){}});
+  if(localStream){localStream.getTracks().forEach(function(t){t.stop();});localStream=null;}
+  $('remoteVideo').srcObject=null;$('localVideo').srcObject=null;
+  callRetryFn=retryFn||null;callCloseFn=closeFn||null;
+  $('callui').className='open'+(gc?' gc':'');
+  $('callState').textContent=(e&&e.userMessage)||mediaErrorMessage(e,callType==='video'?'video':'audio');
+  $('callTimer').textContent='';
+  $('callBtns').innerHTML='<div><button type="button" class="cbtn accept" onclick="retryCall()">↻</button><div class="cbtnlab">حاول من جديد</div></div><div><button type="button" class="cbtn end" onclick="closeCallError()">✕</button><div class="cbtnlab">إغلاق</div></div>';
+}
+function retryCall(){var f=callRetryFn;callRetryFn=null;callCloseFn=null;if(f)f();}
+function closeCallError(){var f=callCloseFn;callRetryFn=null;callCloseFn=null;if(f)f();else{cleanupCall();cleanupGroupCall();}}
 function showCallUI(name,state,mode,avatarImg){
   $('callui').className='open';$('callName').textContent=name;$('callAvatar').innerHTML=avatarInner(name,avatarImg||contactAvatar(callPeer));$('callState').textContent=state;$('callTimer').textContent='';
   var h='';
@@ -1314,7 +1773,7 @@ function hideCallUI(){$('callui').className='';}
 function setupPc(){
   pc=new RTCPeerConnection(rtcConfig());
   pc.onicecandidate=function(ev){if(ev.candidate&&callId)api('/api/call/candidate','POST',{id:callId,candidate:ev.candidate}).catch(function(){});};
-  pc.ontrack=function(ev){$('remoteVideo').srcObject=ev.streams[0];};
+  pc.ontrack=function(ev){var v=$('remoteVideo');v.srcObject=ev.streams[0];var pr=v.play&&v.play();if(pr&&pr.catch)pr.catch(function(){});};
   pc.onconnectionstatechange=function(){
     if(pc&&(pc.connectionState==='connected')){$('callState').textContent='متصل';startCallTimer();}
     if(pc&&(pc.connectionState==='failed'||pc.connectionState==='disconnected')){$('callState').textContent='انقطع الاتصال…';}
@@ -1367,7 +1826,10 @@ function startCallWith(peer,name,type){
   }).then(function(j){
     callId=j.id;seenCand=0;$('callState').textContent='يرنّ عند الطرف الآخر…';pollCallState();
     setTimeout(function(){if(callId&&!callStart){toast('لا يوجد رد');endCall();}},60000);
-  }).catch(function(e){if(e.message!=='no-media'&&e.message!=='denied')toast(e.message||'تعذّر بدء المكالمة');cleanupCall();});
+  }).catch(function(e){
+    var peer=callPeer,nm=callPeerName,tp=callType;
+    failCall(e,function(){callId=null;incomingCall=null;startCallWith(peer,nm,tp);},function(){if(callId)api('/api/call/end','POST',{id:callId}).catch(function(){});cleanupCall();});
+  });
 }
 function checkIncoming(){
   if(!token||callId||incomingCall||gc||incomingGCall)return;
@@ -1377,13 +1839,13 @@ function checkIncoming(){
       var others=(j.call.members||[]).filter(function(m){return m.phone!==me.phone;}).map(function(m){return m.name;}).join('، ');
       showCallUI(j.call.title||'مكالمة جماعية',(j.call.type==='video'?'مكالمة فيديو جماعية واردة':'مكالمة صوتية جماعية واردة')+' • من '+j.call.hostName+(others?' • '+others:''),'incoming',j.call.hostAvatar);
       $('callBtns').innerHTML='<div><button type="button" class="cbtn end" onclick="rejectGroupCall()">📞</button><div class="cbtnlab">رفض</div></div><div><button type="button" class="cbtn accept" onclick="acceptGroupCall()">📞</button><div class="cbtnlab">انضمام</div></div>';
-      try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
+      beep();vibrateCall();
     }
   }).catch(function(){});
   api('/api/call/incoming').then(function(j){
     if(j.call){incomingCall=j.call;callType=j.call.type;callPeer=j.call.from;callPeerName=j.call.callerName;
       showCallUI(j.call.callerName,j.call.type==='video'?'مكالمة فيديو واردة':'مكالمة صوتية واردة','incoming');
-      try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
+      beep();vibrateCall();
     }
   }).catch(function(){});
 }
@@ -1398,7 +1860,10 @@ function acceptCall(){
   .then(function(ans){return pc.setLocalDescription(ans).then(function(){return ans;});})
   .then(function(ans){return api('/api/call/answer','POST',{id:callId,answer:ans});})
   .then(function(){incomingCall=null;pollCallState();})
-  .catch(function(e){if(e.message!=='no-media'&&e.message!=='denied')toast(e.message||'تعذّر قبول المكالمة');cleanupCall();});
+  .catch(function(e){
+    incomingCall=inc;callId=null;
+    failCall(e,function(){acceptCall();},function(){rejectCall();});
+  });
 }
 function rejectCall(){
   if(incomingCall)api('/api/call/reject','POST',{id:incomingCall.id}).catch(function(){});
@@ -1482,7 +1947,7 @@ function gcPeer(phone){
   peer.onicecandidate=function(ev){
     if(ev.candidate&&gc)api('/api/gcall/signal','POST',{id:gc.id,to:phone,kind:'candidate',data:ev.candidate}).catch(function(){});
   };
-  peer.ontrack=function(ev){if(ev.streams&&ev.streams[0])gcSetTileStream(phone,ev.streams[0]);};
+  peer.ontrack=function(ev){if(ev.streams&&ev.streams[0]){gcSetTileStream(phone,ev.streams[0]);var tile=$(gcTileId(phone));var v=tile&&tile.getElementsByTagName('video')[0];if(v){var pr=v.play&&v.play();if(pr&&pr.catch)pr.catch(function(){});}}};
   peer.onconnectionstatechange=function(){
     if(peer.connectionState==='failed')toast('تعذّر الاتصال بأحد المشاركين، قد تكون شبكته ضعيفة');
   };
@@ -1562,8 +2027,7 @@ function startGroupCall(members,type,title,groupId){
     gc.id=j.call.id;gcApplyState(j.call,false);gcPoll();
     toast('يرنّ عند المشاركين… 📞');
   }).catch(function(e){
-    if(e.message!=='no-media'&&e.message!=='denied')toast(e.message||'تعذّر بدء المكالمة الجماعية');
-    cleanupGroupCall();
+    failCall(e,function(){var m=members,tp=type,t=title,g=groupId;cleanupGroupCall();startGroupCall(m,tp,t,g);},function(){cleanupGroupCall();});
   });
 }
 function acceptGroupCall(){
@@ -1579,8 +2043,8 @@ function acceptGroupCall(){
   }).then(function(j){
     gcApplyState(j.call,true);gcPoll();
   }).catch(function(e){
-    if(e.message!=='no-media'&&e.message!=='denied')toast(e.message||'تعذّر الانضمام للمكالمة الجماعية');
-    cleanupGroupCall();
+    incomingGCall=inc;
+    failCall(e,function(){var i2=incomingGCall;cleanupGroupCall();incomingGCall=i2;acceptGroupCall();},function(){rejectGroupCall();cleanupGroupCall();});
   });
 }
 function rejectGroupCall(){
@@ -1607,6 +2071,8 @@ function cleanupGroupCall(){
   loadHomeData();
 }
 
+try{applyTheme(localStorage.getItem('berjawiTheme')||'light');}catch(e){}
+bindMic();
 setInterval(function(){
   if(!token)return;
   checkIncoming();
@@ -1617,7 +2083,7 @@ setInterval(function(){
   if(currentTab==='status')loadStatus();
 },2500);
 if(token){
-  api('/api/me').then(function(j){me=j.user;showHome();}).catch(function(){token='';});
+  api('/api/me').then(function(j){me=j.user;if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}showHome();}).catch(function(){token='';});
 }
 </script></body></html>
 `;
