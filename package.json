@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "10.0.0",
-  "description": "BushiChat Gold v10 - status media streamed via signed Range endpoint (fixes video status not playing), client-side status video compression, viewer loading/tap-to-play/error retry, multiple statuses grouped with next/prev, plus all v9 features"
+  "version": "11.0.0",
+  "description": "BushiChat Gold v11 - picked status videos ALWAYS re-encoded client-side to H.264 MP4 (VP8 WebM fallback) with progress + playable verification, HEVC/MOV guidance, broader mime acceptance, viewer canPlayType check; plus all v10 features"
 }

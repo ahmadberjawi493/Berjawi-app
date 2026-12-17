@@ -1,4 +1,4 @@
-// BushiChat الذهبي — تطبيق محادثة تجريبي — الإصدار 10 — صُمّم هذا التطبيق على يد أحمد برجاوي
+// BushiChat الذهبي — تطبيق محادثة تجريبي — الإصدار 11 — صُمّم هذا التطبيق على يد أحمد برجاوي
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -254,7 +254,7 @@ function statusMediaBuffer(x) {
   const m = /^data:([^;,]+)?(;base64)?,/.exec(x.data || '');
   if (!m) return null;
   let mime = String(x.mime || m[1] || 'application/octet-stream').split(';')[0].trim().toLowerCase();
-  if (['video/mp4','video/webm','video/quicktime','video/3gpp','video/x-m4v','image/jpeg','image/png','image/webp','image/gif'].indexOf(mime) < 0) mime = 'application/octet-stream';
+  const MIME_ALIAS={'video/x-matroska':'video/webm','video/avi':'video/x-msvideo','video/x-m4v':'video/mp4','video/3gpp':'video/mp4'}; if(MIME_ALIAS[mime])mime=MIME_ALIAS[mime]; if (['video/mp4','video/webm','video/quicktime','video/3gpp','video/x-msvideo','video/mpeg','video/ogg','image/jpeg','image/png','image/webp','image/gif'].indexOf(mime) < 0) mime = 'application/octet-stream';
   const buf = Buffer.from(String(x.data).slice(m[0].length), 'base64');
   const entry = { buf: buf, mime: mime };
   if (buf.length <= 40 * 1024 * 1024) {
@@ -281,7 +281,7 @@ function serveStatusMedia(req, res, u, p) {
   const entry = statusMediaBuffer(x);
   if (!entry) { res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('وسائط الحالة تالفة'); }
   const total = entry.buf.length;
-  const ext = entry.mime.indexOf('webm') >= 0 ? 'webm' : entry.mime.indexOf('quicktime') >= 0 ? 'mov' : entry.mime.indexOf('image/png') >= 0 ? 'png' : entry.mime.indexOf('image/') === 0 ? 'jpg' : 'mp4';
+  const ext = entry.mime.indexOf('webm') >= 0 ? 'webm' : entry.mime.indexOf('quicktime') >= 0 ? 'mov' : entry.mime.indexOf('msvideo') >= 0 ? 'avi' : entry.mime.indexOf('mpeg') >= 0 ? 'mpg' : entry.mime.indexOf('ogg') >= 0 ? 'ogv' : entry.mime.indexOf('image/png') >= 0 ? 'png' : entry.mime.indexOf('image/') === 0 ? 'jpg' : 'mp4';
   const headers = { 'Content-Type': entry.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600' };
   if (u.searchParams.get('dl') === '1') headers['Content-Disposition'] = 'attachment; filename="bushichat-status-' + id + '.' + ext + '"';
   const range = String(req.headers.range || '');
@@ -610,7 +610,7 @@ const server = http.createServer((req, res) => {
     const text = String(b.text || '').trim().slice(0, 300);
     const data = String(b.data || '');
     const mime = String(b.mime || '').slice(0, 60);
-    const duration = Math.max(0, Math.round(Number(b.duration) || 0));
+    const duration = Math.max(0, Math.round(Number(b.duration) || 0)); let vm = '';
     if (type === 'text' && !text) return sendJson(res, 400, { error: 'اكتب حالتك أولًا' });
     if (type === 'photo') {
       if (data.indexOf('data:image/') !== 0) return sendJson(res, 400, { error: 'صورة الحالة غير صالحة' });
@@ -618,10 +618,14 @@ const server = http.createServer((req, res) => {
     }
     if (type === 'video') {
       if (data.indexOf('data:video/') !== 0) return sendJson(res, 400, { error: 'فيديو الحالة غير صالح' });
+      const dm = /^data:([^;,]+)/.exec(data); vm = String(mime || (dm && dm[1]) || '').split(';')[0].trim().toLowerCase();
+      const VALIAS = { 'video/x-m4v': 'video/mp4', 'video/3gpp': 'video/mp4', 'video/x-matroska': 'video/webm', 'video/avi': 'video/x-msvideo' };
+      if (VALIAS[vm]) vm = VALIAS[vm];
+      if (['video/mp4','video/webm','video/quicktime','video/x-msvideo','video/mpeg','video/ogg'].indexOf(vm) < 0) return sendJson(res, 400, { error: 'صيغة فيديو الحالة غير مدعومة، جرّب فيديو MP4' });
       if (duration > 240) return sendJson(res, 400, { error: 'فيديو الحالة أطول من 4 دقائق، اختر فيديو أقصر' });
       if (data.length > 40000000) return sendJson(res, 400, { error: 'فيديو الحالة كبير جدًا (الحد الذهبي حوالي 30 ميغابايت)، صوّر بجودة أقل أو فيديو أقصر' });
     }
-    const st = { id: crypto.randomBytes(8).toString('hex'), from: me.phone, type: type, text: text, data: type === 'text' ? '' : data, mime: mime, duration: type === 'video' ? duration : 0, at: Date.now() };
+    const st = { id: crypto.randomBytes(8).toString('hex'), from: me.phone, type: type, text: text, data: type === 'text' ? '' : data, mime: type === 'video' ? vm : mime, duration: type === 'video' ? duration : 0, at: Date.now() };
     db.statuses.push(st); save();
     sendJson(res, 200, { status: pubStatus(st, me.phone) });
   });
@@ -847,7 +851,7 @@ server.listen(PORT, () => console.log('chat app on ' + PORT));
 const PAGE = `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>BushiChat الذهبي — الإصدار 10 (نسخة تجريبية)</title>
+<title>BushiChat الذهبي — الإصدار 11 (نسخة تجريبية)</title>
 <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BushiChat"><meta name="theme-color" content="#141005">
 <style>
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -1243,16 +1247,16 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
 <div id="authview">
-<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><span class="sub">الإصدار 10 — النسخة الذهبية التجريبية</span></div>
+<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><span class="sub">الإصدار 11 — النسخة الذهبية التجريبية</span></div>
 <div class="login">
 <img src="/icon-192.png" alt="BushiChat" style="width:96px;height:96px;border-radius:24px;display:block;margin:18px auto 8px"><h2>أهلًا بك في BushiChat الذهبي 👑</h2>
-<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 10<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
+<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 11<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
 <div class="tabs"><button type="button" id="tabNew" class="on" onclick="setTab(1)">حساب جديد</button><button type="button" id="tabLogin" onclick="setTab(0)">تسجيل دخول</button></div>
 <label>رقم الهاتف</label>
 <div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc('auth')">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
 <label>رمز سري من 4 أرقام</label><input class="field" id="inPin" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
 <button type="button" class="bigbtn" id="authBtn" onclick="doAuth()">إنشاء الحساب</button>
-<div class="credit">BushiChat — الإصدار 10<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
+<div class="credit">BushiChat — الإصدار 11<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
 </div></div>
 <div id="homeview" class="hidden">
 <div class="hdr"><img src="/icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1;min-width:0"><h1 style="font-size:19px">BushiChat <span style="color:#f0cd5f">الذهبي</span> 👑</h1><div class="sub" id="myInfo"></div></div><div class="avatar" id="myAvatar" style="width:40px;height:40px;font-size:17px">؟</div></div>
@@ -1399,7 +1403,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 </div>
 <div class="setsec"><h3>ℹ️ حول التطبيق</h3>
 <div class="hint" style="font-size:15px;color:inherit;text-align:center">
-<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>BushiChat الذهبي</b> — الإصدار 10 (تجريبي) 👑<br>
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>BushiChat الذهبي</b> — الإصدار 11 (تجريبي) 👑<br>
 محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
 التسجيل برقم الهاتف فقط، مع مزامنة جهات اتصال الهاتف وإعدادات كاميرا وميكروفون داخل التطبيق<br>رسائل صوتية حتى 10 دقائق وفيديو حالة حتى 4 دقائق<br>
 صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
@@ -1407,7 +1411,7 @@ body.dark #schedbar{background:#241a06;border-top-color:#4a3608}
 <button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
-<div class="credit">BushiChat — الإصدار 10<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+<div class="credit">BushiChat — الإصدار 11<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
 <div id="tabbar">
 <button type="button" class="tabbtn on" id="tabbtn-chats" onclick="switchTab('chats')"><span class="tabbadge" id="badge-chats"></span><span class="ic">💬</span>المحادثات</button>
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
@@ -2117,7 +2121,7 @@ function downloadStatus(){
     var a=document.createElement('a');
     if(s.mediaUrl||s.data){
       a.href=s.mediaUrl?(s.mediaUrl+'&dl=1'):s.data;
-      var ext=s.type==='video'?((s.mime&&s.mime.indexOf('webm')>=0)?'webm':'mp4'):'jpg';
+      var ext=s.type==='video'?((s.mime&&s.mime.indexOf('webm')>=0)?'webm':(s.mime&&s.mime.indexOf('quicktime')>=0)?'mov':(s.mime&&s.mime.indexOf('msvideo')>=0)?'avi':'mp4'):'jpg';
       a.download='bushichat-status-'+s.id+'.'+ext;
     }else{
       a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(s.text||'');
@@ -2746,7 +2750,8 @@ function showStatusAt(s,mine){
     vid.onpause=function(){setStatusLoading(false);};
     vid.onended=function(){stepStatus(1);};
     vid.onerror=function(){showStatusErr(true);};
-    vid.src=statusMediaSrc(s);vid.load();
+    if(s.mime&&vid.canPlayType&&!vid.canPlayType(s.mime)){vid.src=statusMediaSrc(s);showStatusErr(true);toast('صيغة هذا الفيديو ('+s.mime+') ما بتشتغل على هذا الهاتف، نزّل الحالة وشاهدها من المعرض ⬇️',9000);}
+    else{vid.src=statusMediaSrc(s);vid.load();}
     var pr=vid.play();
     if(pr&&pr.catch)pr.catch(function(){setStatusLoading(false);showStatusPlayBtn(true);toast('اضغط ▶ لتشغيل الفيديو بالصوت');});
   }else{txt.textContent=s.text||'';txt.style.fontSize='29px';}
@@ -2808,65 +2813,90 @@ function publishStatusVideo(blob,duration){
   reader.onerror=function(){toast('تعذّر نشر الفيديو، حاول مرة أخرى');};
   reader.readAsDataURL(blob);
 }
+function statusVideoMimeCandidates(){
+  // H.264 MP4 first (plays in Android WebView/Chrome/iPhone), VP8 WebM fallback.
+  return ['video/mp4;codecs="avc1.42E01E,mp4a.40.2"','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp8,opus','video/webm'];
+}
+function verifyPlayableVideo(blob,cb){
+  var url=URL.createObjectURL(blob);var v=document.createElement('video');
+  v.muted=true;v.playsInline=true;v.preload='metadata';
+  var done=false;
+  function fin(ok){if(done)return;done=true;try{URL.revokeObjectURL(url);}catch(e){}cb(ok);}
+  v.onloadedmetadata=function(){fin(!!(v.videoWidth>0&&v.duration>0&&isFinite(v.duration)));};
+  v.onerror=function(){fin(false);};
+  setTimeout(function(){fin(false);},8000);
+  v.src=url;
+}
 function compressStatusVideo(file,duration,cb){
-  // Small enough already: upload as-is. Large phone videos are re-encoded to max 720p
-  // (~800kbps) so they stream fast and play in Android WebView. Re-encode is realtime.
-  if(!file||file.size<=10000000||typeof MediaRecorder==='undefined'){cb(file);return;}
+  // v11: ALWAYS re-encode picked videos (any size). Phone gallery videos are often
+  // HEVC/H.265 or MOV which Android WebView cannot decode -> status viewer error.
+  // Re-encoding through canvas+MediaRecorder yields H.264 MP4 (or VP8 WebM).
+  function fail(msg){toast(msg||'تعذّر تحويل هذا الفيديو لصيغة تشتغل على كل الهواتف 😕 جرّب فيديو MP4، أو غيّر إعداد كاميرا هاتفك من «كفاءة عالية/HEVC» إلى «توافق أفضل/H.264» وصوّر من جديد.',12000);cb(null);}
+  if(typeof MediaRecorder==='undefined'){fail('هذا التطبيق/المتصفح لا يدعم تحويل الفيديو (MediaRecorder). حدّث BushiChat أو جرّب Chrome 🎥');return;}
   var url=URL.createObjectURL(file);var v=document.createElement('video');
   v.muted=true;v.playsInline=true;v.preload='auto';
   var done=false;
-  function finish(blob){if(done)return;done=true;try{URL.revokeObjectURL(url);}catch(e){}cb(blob&&blob.size&&blob.size<file.size?blob:file);}
+  function finish(blob){
+    if(done)return;done=true;try{URL.revokeObjectURL(url);}catch(e){}
+    if(!blob||!blob.size){fail();return;}
+    verifyPlayableVideo(blob,function(ok){
+      if(ok)cb(blob);
+      else fail('حوّلنا الفيديو بس ما تأكدنا إنه بيشتغل، فما نشرناه. جرّب فيديو MP4 آخر 🎥');
+    });
+  }
   v.onloadedmetadata=function(){
     try{
-      var scale=Math.min(1,720/Math.max(v.videoWidth||720,v.videoHeight||720));
+      if(!v.videoWidth||!v.videoHeight){fail('هذا الهاتف ما قدر يقرأ صيغة الفيديو (غالبًا HEVC). غيّر إعداد الكاميرا إلى «توافق أفضل/H.264» أو اختر فيديو MP4 🎥');return;}
+      var scale=Math.min(1,720/Math.max(v.videoWidth,v.videoHeight));
       var canvas=document.createElement('canvas');
-      canvas.width=Math.max(2,Math.round((v.videoWidth||720)*scale/2)*2);
-      canvas.height=Math.max(2,Math.round((v.videoHeight||720)*scale/2)*2);
-      if(!canvas.captureStream){finish(file);return;}
+      canvas.width=Math.max(2,Math.round(v.videoWidth*scale/2)*2);
+      canvas.height=Math.max(2,Math.round(v.videoHeight*scale/2)*2);
+      if(!canvas.captureStream){fail();return;}
       var stream=canvas.captureStream(30);
       try{
         var AC=window.AudioContext||window.webkitAudioContext;
-        if(AC){var ac=new AC();var src=ac.createMediaElementSource(v);var dest=ac.createMediaStreamDestination();src.connect(dest);dest.stream.getAudioTracks().forEach(function(t){stream.addTrack(t);});}
+        if(AC){var ac=new AC();var src=ac.createMediaElementSource(v);var dest=ac.createMediaStreamDestination();src.connect(dest);dest.stream.getAudioTracks().forEach(function(t){stream.addTrack(t);});if(ac.resume)ac.resume();}
       }catch(e){}
-      var rec=makeRecorder(stream,['video/mp4','video/webm;codecs=vp8,opus','video/webm'],{videoBitsPerSecond:800000,audioBitsPerSecond:64000});
+      var rec=makeRecorder(stream,statusVideoMimeCandidates(),{videoBitsPerSecond:900000,audioBitsPerSecond:64000});
       var chunks=[];var ctx=canvas.getContext('2d');var raf=null;var lastToast=0;
-      toast('جارٍ ضغط الفيديو قبل النشر… بياخد وقت الفيديو نفسه 🎥',9000);
+      toast('جارٍ تحويل الفيديو لصيغة تشتغل على كل الهواتف… بياخد وقت الفيديو نفسه 🎥 0%',9000);
       function draw(){
         if(done)return;
         try{ctx.drawImage(v,0,0,canvas.width,canvas.height);}catch(e){}
-        if(Date.now()-lastToast>15000&&duration>20){lastToast=Date.now();toast('جارٍ ضغط الفيديو… '+fmtDur(v.currentTime)+' / '+fmtDur(duration)+' 🎥',9000);}
-        raf=requestAnimationFrame(draw);
+        if(Date.now()-lastToast>5000&&duration>10){lastToast=Date.now();var pct=Math.min(99,Math.round(v.currentTime*100/Math.max(1,duration)));toast('جارٍ تحويل الفيديو… '+pct+'% ('+fmtDur(v.currentTime)+' / '+fmtDur(duration)+') 🎥 لا تسكّر التطبيق',9000);}
+        if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(draw);else raf=requestAnimationFrame(draw);
       }
       rec.ondataavailable=function(ev){if(ev.data&&ev.data.size)chunks.push(ev.data);};
       rec.onstop=function(){
         if(raf)cancelAnimationFrame(raf);
-        var mime=rec.mimeType||'video/webm';
+        var mime=(rec.mimeType||'video/webm').split(';')[0];
         finish(new Blob(chunks,{type:mime}));
       };
-      rec.onerror=function(){finish(file);};
-      v.onended=function(){try{if(rec.state==='recording')rec.stop();}catch(e){finish(file);}};
-      v.onerror=function(){finish(file);};
-      setTimeout(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}finish(file);},(duration+20)*1000);
+      rec.onerror=function(){if(!done){done=true;try{URL.revokeObjectURL(url);}catch(e){}fail();}};
+      v.onended=function(){try{if(rec.state==='recording')rec.stop();}catch(e){fail();}};
+      v.onerror=function(){if(!done){done=true;fail('هذا الهاتف ما قدر يقرأ صيغة الفيديو (غالبًا HEVC/MOV). اختر فيديو MP4 أو غيّر إعداد الكاميرا إلى H.264 🎥');}};
+      setTimeout(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}},(duration+25)*1000);
       rec.start(1000);draw();
-      var pr=v.play();if(pr&&pr.catch)pr.catch(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}finish(file);});
-    }catch(e){finish(file);}
+      var pr=v.play();if(pr&&pr.catch)pr.catch(function(){try{if(rec.state==='recording')rec.stop();}catch(e){}fail();});
+    }catch(e){fail();}
   };
-  v.onerror=function(){finish(file);};
+  v.onerror=function(){fail('تعذّرت قراءة الفيديو على هذا الهاتف (غالبًا صيغة HEVC/MOV). اختر فيديو MP4 🎥');};
   v.src=url;
 }
 function handleStatusVideo(input){
   var file=input.files&&input.files[0];input.value='';
   if(!file)return;
-  if(file.type.indexOf('video/')!==0){toast('اختر ملف فيديو من فضلك');return;}
+  var nameOk=/\\.(mp4|mov|m4v|webm|mkv|avi|3gp|mpg|mpeg|ogv)$/i.test(file.name||'');
+  if(file.type.indexOf('video/')!==0&&!nameOk){toast('اختر ملف فيديو من فضلك');return;}
   if(file.size>120000000){toast('فيديو الحالة كبير جدًا، اختر فيديو أصغر');return;}
   var url=URL.createObjectURL(file);var v=document.createElement('video');
   v.preload='metadata';
   v.onloadedmetadata=function(){
     var dur=v.duration||0;URL.revokeObjectURL(url);
     if(dur>240){toast('فيديو الحالة أطول من 4 دقائق، اختر فيديو أقصر');return;}
-    compressStatusVideo(file,dur,function(blob){publishStatusVideo(blob,dur);});
+    compressStatusVideo(file,dur,function(blob){if(blob)publishStatusVideo(blob,dur);});
   };
-  v.onerror=function(){URL.revokeObjectURL(url);toast('تعذّرت قراءة الفيديو، جرّب فيديو آخر');};
+  v.onerror=function(){URL.revokeObjectURL(url);toast('هذا الهاتف ما قدر يقرأ صيغة الفيديو (غالبًا HEVC/MOV) 😕 اختر فيديو MP4، أو غيّر إعداد كاميرا هاتفك إلى «توافق أفضل/H.264»',12000);};
   v.src=url;
 }
 var stRecorder=null,stChunks=[],stStream=null,stStart=0,stTimerInt=null,stSend=false,stTimeout=null;
@@ -2878,7 +2908,7 @@ function recordStatusVideo(){
   gumFallback(videoConstraintsList()).then(function(stream){
     stStream=stream;stChunks=[];stSend=false;
     $('statusRecVideo').srcObject=stream;$('statusRec').className='open';
-    try{stRecorder=makeRecorder(stream,['video/mp4','video/webm;codecs=vp8,opus','video/webm'],{videoBitsPerSecond:600000,audioBitsPerSecond:64000});}catch(e){toast('تصوير الفيديو غير مدعوم في هذا التطبيق/المتصفح ('+((e&&e.name)||'MediaRecorder')+') 🎥',9000);stopStatusRecord(false);return;}
+    try{stRecorder=makeRecorder(stream,statusVideoMimeCandidates(),{videoBitsPerSecond:600000,audioBitsPerSecond:64000});}catch(e){toast('تصوير الفيديو غير مدعوم في هذا التطبيق/المتصفح ('+((e&&e.name)||'MediaRecorder')+') 🎥',9000);stopStatusRecord(false);return;}
     stRecorder.ondataavailable=function(ev){if(ev.data&&ev.data.size)stChunks.push(ev.data);};
     stRecorder.onstop=function(){
       var dur=Math.max(1,(Date.now()-stStart)/1000);
