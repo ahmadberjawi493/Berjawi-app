@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "7.0.0",
-  "description": "Berjawi App v7 - phone contacts sync/matching, invite unregistered, add by number, phone-only registration, saved contact names, camera/microphone settings, chat, groups, status, calls"
+  "version": "8.0.0",
+  "description": "BushiChat v8 - premium design and logo, voice messages up to 10 minutes, status video up to 4 minutes, phone contacts sync/matching, invite unregistered, add by number, phone-only registration, saved contact names, camera/microphone settings, chat, groups, status, calls"
 }
