@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server.js"
   },
-  "version": "6.0.0",
-  "description": "Berjawi App v5 - phone-only registration, saved contact names, camera/microphone settings, chat, groups, status, calls"
+  "version": "7.0.0",
+  "description": "Berjawi App v7 - phone contacts sync/matching, invite unregistered, add by number, phone-only registration, saved contact names, camera/microphone settings, chat, groups, status, calls"
 }

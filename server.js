@@ -1,4 +1,4 @@
-// تطبيق محادثة تجريبي — الإصدار 6 — صُمّم هذا التطبيق على يد أحمد برجاوي
+// تطبيق محادثة تجريبي — الإصدار 7 — صُمّم هذا التطبيق على يد أحمد برجاوي
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -31,9 +31,55 @@ function savedNameFor(viewerPhone, targetPhone) {
 function nameForViewer(viewerPhone, targetPhone) {
   const saved = savedNameFor(viewerPhone, targetPhone);
   if (saved) return saved;
+  const pbName = phoneBookNameFor(viewerPhone, targetPhone);
+  if (pbName) return pbName;
   return userDisplayName(db.users[targetPhone], targetPhone);
 }
 function pubContactNames(u) { return Object.assign({}, ensureContactNames(u)); }
+const COUNTRY_CODES = ['961','963','970','962','966','971','974','965','964','967','968','973','212','213','216','218','249','380','44','49','90','33','61','46','31','32','43','41','39','34','30','55','81','86','91','20','7','1'].sort((a, b) => b.length - a.length);
+function viewerCountryCode(phone) {
+  const d = String(phone || '').replace(/[^0-9]/g, '');
+  for (const cc of COUNTRY_CODES) { if (d.indexOf(cc) === 0) return cc; }
+  return '961';
+}
+function ensurePhoneBook(u) {
+  if (!u || typeof u !== 'object') return { synced: false, syncedAt: 0, matched: {}, unregistered: [] };
+  if (!u.phoneBook || typeof u.phoneBook !== 'object' || Array.isArray(u.phoneBook)) u.phoneBook = { synced: false, syncedAt: 0, matched: {}, unregistered: [] };
+  const pb = u.phoneBook;
+  if (typeof pb.synced !== 'boolean') pb.synced = false;
+  if (typeof pb.syncedAt !== 'number') pb.syncedAt = 0;
+  if (!pb.matched || typeof pb.matched !== 'object' || Array.isArray(pb.matched)) pb.matched = {};
+  if (!Array.isArray(pb.unregistered)) pb.unregistered = [];
+  return pb;
+}
+function phoneBookNameFor(viewerPhone, targetPhone) {
+  if (!viewerPhone || !targetPhone || viewerPhone === targetPhone) return '';
+  const v = db.users[viewerPhone];
+  return String((v ? ensurePhoneBook(v).matched[targetPhone] : '') || '').trim();
+}
+function inPhoneBookFor(viewerPhone, targetPhone) {
+  if (!viewerPhone || !targetPhone || viewerPhone === targetPhone) return false;
+  const v = db.users[viewerPhone];
+  return !!(v && Object.prototype.hasOwnProperty.call(ensurePhoneBook(v).matched, targetPhone));
+}
+function pubPhoneBook(u) {
+  const pb = ensurePhoneBook(u);
+  return { synced: !!pb.synced, syncedAt: pb.syncedAt || 0, matched: Object.assign({}, pb.matched), matchedCount: Object.keys(pb.matched).length, unregistered: pb.unregistered.map(x => ({ name: String(x.name || ''), phone: String(x.phone || ''), registered: false })) };
+}
+function normalizeContactPhone(raw, viewerPhone) {
+  let t = String(raw || '').trim();
+  t = t.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0));
+  t = t.replace(/[\s\-().\/]/g, '');
+  if (!t) return '';
+  if (t.charAt(0) === '+') return '+' + t.slice(1).replace(/[^0-9]/g, '');
+  if (t.indexOf('00') === 0) return '+' + t.slice(2).replace(/[^0-9]/g, '');
+  let digits = t.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  const cc = viewerCountryCode(viewerPhone);
+  if (digits.length >= 10 && digits.indexOf(cc) === 0) return '+' + digits;
+  if (digits.charAt(0) === '0') digits = digits.slice(1);
+  return '+' + cc + digits;
+}
 function defaultSettings() {
   return {
     about: '',
@@ -67,7 +113,8 @@ function eitherBlocked(aPhone, bPhone) {
   return isBlockedBy(db.users[aPhone], bPhone) || isBlockedBy(db.users[bPhone], aPhone);
 }
 function isContactOf(ownerPhone, viewerPhone) {
-  // "جهات الاتصال" = exchanged a direct message or share a group
+  // "جهات الاتصال" = in the owner's synced phone book, exchanged a direct message, or share a group
+  if (inPhoneBookFor(ownerPhone, viewerPhone)) return true;
   if (db.messages.some(m => !m.groupId && ((m.from === ownerPhone && m.to === viewerPhone) || (m.from === viewerPhone && m.to === ownerPhone)))) return true;
   return db.groups.some(g => g.members.indexOf(ownerPhone) >= 0 && g.members.indexOf(viewerPhone) >= 0);
 }
@@ -89,7 +136,7 @@ function pubUser(u, viewerPhone) {
   const showAvatar = canSee(u, viewer, 'avatar');
   const meUser = db.users[viewer];
   return {
-    name: nameForViewer(viewer, u.phone), rawName: String(u.name || '').trim(), savedName: savedNameFor(viewer, u.phone), ownName: userDisplayName(u), phone: u.phone,
+    name: nameForViewer(viewer, u.phone), rawName: String(u.name || '').trim(), savedName: savedNameFor(viewer, u.phone), phoneBookName: phoneBookNameFor(viewer, u.phone), inPhoneBook: inPhoneBookFor(viewer, u.phone), ownName: userDisplayName(u), phone: u.phone,
     online: showOnline ? onlineReal : false,
     lastSeen: showLast ? (u.lastSeen || 0) : 0,
     avatar: showAvatar ? (u.avatar || '') : '',
@@ -220,9 +267,9 @@ const server = http.createServer((req, res) => {
     if (phone.length < 8) return sendJson(res, 400, { error: 'اكتب رقم هاتف صحيح' });
     if (!/^[0-9]{4}$/.test(pin)) return sendJson(res, 400, { error: 'الرمز السري لازم يكون 4 أرقام' });
     if (db.users[phone]) return sendJson(res, 400, { error: 'هذا الرقم مسجّل أصلًا، سجّل دخولك' });
-    const user = { name, phone, pinHash: hashPin(phone, pin), token: crypto.randomBytes(24).toString('hex'), lastSeen: Date.now(), createdAt: Date.now(), settings: defaultSettings(), contactNames: {} };
+    const user = { name, phone, pinHash: hashPin(phone, pin), token: crypto.randomBytes(24).toString('hex'), lastSeen: Date.now(), createdAt: Date.now(), settings: defaultSettings(), contactNames: {}, phoneBook: { synced: false, syncedAt: 0, matched: {}, unregistered: [] } };
     db.users[phone] = user; save();
-    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user) });
+    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user), phoneBook: pubPhoneBook(user) });
   });
   if (p === '/api/login' && req.method === 'POST') return readBody(req, b => {
     const phone = normPhone(b.cc, b.phone);
@@ -230,12 +277,12 @@ const server = http.createServer((req, res) => {
     if (!user) return sendJson(res, 400, { error: 'هذا الرقم غير مسجّل بعد، اعمل حساب جديد' });
     if (user.pinHash !== hashPin(phone, String(b.pin || ''))) return sendJson(res, 400, { error: 'الرمز السري غلط' });
     user.token = crypto.randomBytes(24).toString('hex'); user.lastSeen = Date.now(); save();
-    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user) });
+    sendJson(res, 200, { token: user.token, user: pubUser(user, user.phone), settings: pubSettings(user), contactNames: pubContactNames(user), phoneBook: pubPhoneBook(user) });
   });
   const me = auth(req);
   if (p.indexOf('/api/') === 0 && !me) return sendJson(res, 401, { error: 'سجّل دخولك أولًا' });
   if (me) { me.lastSeen = Date.now(); }
-  if (p === '/api/me') return sendJson(res, 200, { user: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me) });
+  if (p === '/api/me') return sendJson(res, 200, { user: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), phoneBook: pubPhoneBook(me) });
   if (p === '/api/ping') { save(); return sendJson(res, 200, { ok: true }); }
   if (p === '/api/contacts') {
     const list = Object.values(db.users).filter(x => x.phone !== me.phone).map(x => {
@@ -252,8 +299,53 @@ const server = http.createServer((req, res) => {
     });
     list.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     save();
-    return sendJson(res, 200, { contacts: list, groups: myGroups(me.phone), me: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), badges: badgesFor(me) });
+    return sendJson(res, 200, { contacts: list, groups: myGroups(me.phone), me: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), phoneBook: pubPhoneBook(me), unregisteredContacts: pubPhoneBook(me).unregistered, badges: badgesFor(me) });
   }
+  if (p === '/api/contacts/match' && req.method === 'POST') return readBody(req, b => {
+    let input = Array.isArray(b.contacts) ? b.contacts.slice(0, 2000) : [];
+    const seen = {}; const matchedMap = {}; const unregistered = [];
+    input.forEach(e => {
+      if (!e || typeof e !== 'object') return;
+      const name = String(e.name || e.displayName || '').trim().slice(0, 60);
+      const phone = normalizeContactPhone(e.phone || e.number || e.phoneNumber || '', me.phone);
+      if (!/^\+[0-9]{7,15}$/.test(phone) || phone === me.phone) return;
+      if (seen[phone]) {
+        if (name && !seen[phone].name) { seen[phone].name = name; if (Object.prototype.hasOwnProperty.call(matchedMap, phone)) matchedMap[phone] = name; }
+        return;
+      }
+      const entry = { name: name, phone: phone };
+      seen[phone] = entry;
+      if (db.users[phone]) matchedMap[phone] = name; else unregistered.push(entry);
+    });
+    const pb = ensurePhoneBook(me);
+    pb.synced = true; pb.syncedAt = Date.now(); pb.matched = matchedMap; pb.unregistered = unregistered;
+    save();
+    const matched = Object.keys(matchedMap).map(ph => { const o = pubUser(db.users[ph], me.phone); o.registered = true; o.phoneBookName = matchedMap[ph]; o.inPhoneBook = true; return o; })
+      .sort((a, b2) => String(a.name).localeCompare(String(b2.name), 'ar'));
+    sendJson(res, 200, { ok: true, matched: matched, unregistered: unregistered.map(x => ({ name: x.name, phone: x.phone, registered: false })),
+      counts: { received: input.length, matched: matched.length, unregistered: unregistered.length },
+      synced: true, syncedAt: pb.syncedAt, phoneBook: pubPhoneBook(me), contactNames: pubContactNames(me) });
+  });
+  if (p === '/api/contacts/add' && req.method === 'POST') return readBody(req, b => {
+    const raw = String(b.phone || '').trim();
+    const phone = (raw.charAt(0) === '+' || raw.indexOf('00') === 0) ? normalizeContactPhone(raw, me.phone) : normPhone(b.cc || '+961', raw);
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!/^\+[0-9]{7,15}$/.test(phone)) return sendJson(res, 400, { error: 'اكتب رقم هاتف صحيح مع رمز البلد' });
+    if (phone === me.phone) return sendJson(res, 400, { error: 'هذا رقمك أنت، جرّب رقم شخص آخر' });
+    const pb = ensurePhoneBook(me);
+    if (db.users[phone]) {
+      if (name) ensureContactNames(me)[phone] = name;
+      pb.unregistered = pb.unregistered.filter(x => x.phone !== phone);
+      save();
+      const user = pubUser(db.users[phone], me.phone); user.registered = true;
+      return sendJson(res, 200, { ok: true, registered: true, phone: phone, name: user.name, user: user, contactNames: pubContactNames(me), phoneBook: pubPhoneBook(me) });
+    }
+    const existing = pb.unregistered.find(x => x.phone === phone);
+    if (existing) { if (name) existing.name = name; } else pb.unregistered.push({ name: name, phone: phone });
+    save();
+    const inviteText = 'مرحبًا' + (name ? ' ' + name : '') + ' 👋 أنا أستخدم Berjawi App للمحادثات والمكالمات. سجّل برقم هاتفك وخلّينا نتواصل هناك.';
+    sendJson(res, 200, { ok: true, registered: false, phone: phone, name: name, invite: { phone: phone, name: name, text: inviteText }, phoneBook: pubPhoneBook(me), contactNames: pubContactNames(me) });
+  });
   if (p === '/api/messages' && req.method === 'GET') {
     const groupId = u.searchParams.get('group') || '';
     if (groupId) {
@@ -427,7 +519,7 @@ const server = http.createServer((req, res) => {
     save();
     sendJson(res, 200, { ok: true, badges: badgesFor(me) });
   });
-  if (p === '/api/summary') return sendJson(res, 200, { me: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), badges: badgesFor(me) });
+  if (p === '/api/summary') return sendJson(res, 200, { me: pubUser(me, me.phone), settings: pubSettings(me), contactNames: pubContactNames(me), phoneBook: pubPhoneBook(me), badges: badgesFor(me) });
   if (p === '/api/contact-names' && req.method === 'GET') {
     return sendJson(res, 200, { contactNames: pubContactNames(me) });
   }
@@ -515,7 +607,7 @@ const server = http.createServer((req, res) => {
     db.groups.forEach(g => { g.members = g.members.filter(ph => ph !== phone); });
     db.groups = db.groups.filter(g => g.members.length > 0);
     Object.keys(db.typing).forEach(k => { if (k.indexOf(phone + '>') === 0) delete db.typing[k]; });
-    Object.values(db.users).forEach(u => { delete ensureContactNames(u)[phone]; });
+    Object.values(db.users).forEach(u => { delete ensureContactNames(u)[phone]; delete ensurePhoneBook(u).matched[phone]; });
     save();
     sendJson(res, 200, { ok: true, deleted: true });
   });
@@ -610,7 +702,7 @@ server.listen(PORT, () => console.log('chat app on ' + PORT));
 const PAGE = `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Berjawi App — الإصدار 6 (نسخة تجريبية)</title>
+<title>Berjawi App — الإصدار 7 (نسخة تجريبية)</title>
 <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Berjawi App"><meta name="theme-color" content="#075e54">
 <style>
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -809,20 +901,46 @@ body.dark .mediabtns button{background:#1f2c34;color:#25d366}
 body.dark .mediasel{background:#1f2c34;color:#e9edef;border-color:#2a3942}
 body.dark .permline{border-bottom-color:#222d34}
 body.dark #micLevelWrap{background:#1f2c34}
+
+.syncbox{padding:14px 16px 6px;background:#f7f9f7;border-bottom:8px solid #f0f2f5}
+.syncbtns{display:flex;gap:9px;flex-wrap:wrap}
+.syncbtns button{flex:1;min-width:150px;padding:14px 8px;border-radius:14px;font-weight:800;font-size:15px}
+#syncContactsBtn{background:#25d366;color:#fff;box-shadow:0 2px 8px rgba(37,211,102,.45)}
+#syncContactsBtn:disabled{opacity:.6}
+#addByNumberBtn{background:#e7f8ee;color:#075e54}
+.privnote{color:#667781;font-size:13px;line-height:1.75;margin-top:10px}
+#syncStatus{color:#075e54;font-size:13px;font-weight:700;margin-top:6px;line-height:1.7}
+#syncHelp{background:#fff8e1;border:1px solid #ffe082;border-radius:13px;padding:12px 14px;line-height:1.85;font-size:14px;margin-top:10px}
+.addform{margin-top:12px;background:#fff;border:1.5px solid #d9dee2;border-radius:15px;padding:14px}
+.addform label{margin-top:10px}
+.addform label:first-child{margin-top:0}
+#addResult{margin-top:10px;line-height:1.8;font-size:14px}
+.chip{display:inline-block;background:#e7f8ee;color:#075e54;border-radius:11px;padding:1px 8px;font-size:11px;font-weight:800;vertical-align:2px;margin-inline-start:6px}
+.invitebtn{background:#25d366;color:#fff;font-weight:800;padding:11px 20px;border-radius:22px;font-size:15px;flex:none;box-shadow:0 2px 8px rgba(37,211,102,.4)}
+.contact .rowbtns{flex-wrap:wrap;justify-content:flex-end;max-width:104px}
+.contact .rowbtns .roundbtn{width:38px;height:38px;font-size:17px}
+.secempty{color:#667781;padding:14px 16px 20px;line-height:1.85;font-size:14px}
+body.dark .syncbox{background:#111b21;border-bottom-color:#0b141a}
+body.dark #addByNumberBtn{background:#1f2c34;color:#25d366}
+body.dark .privnote,body.dark .secempty{color:#8696a0}
+body.dark #syncStatus{color:#25d366}
+body.dark #syncHelp{background:#2a2410;border-color:#5c4d12;color:#e9edef}
+body.dark .addform{background:#1f2c34;border-color:#2a3942}
+body.dark .chip{background:#1f2c34;color:#25d366}
 </style></head><body>
 <div id="errbar"></div><div id="toast"></div>
 <div class="wrap">
 <div id="authview">
-<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>Berjawi App</h1><span class="sub">الإصدار 6 — نسخة تجريبية</span></div>
+<div class="hdr"><img src="/icon-192.png" alt="" style="width:42px;height:42px;border-radius:11px"><h1>Berjawi App</h1><span class="sub">الإصدار 7 — نسخة تجريبية</span></div>
 <div class="login">
 <img src="/icon-192.png" alt="Berjawi App" style="width:96px;height:96px;border-radius:24px;display:block;margin:18px auto 8px"><h2>أهلًا بك في Berjawi App — برجاوي</h2>
-<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 6<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
+<p>محادثات ومجموعات وحالة ومكالمات صوت وفيديو — الإصدار 7<br>التسجيل برقم الهاتف فقط، والاسم اختياري وتقدر تضيفه لاحقًا من الإعدادات</p>
 <div class="tabs"><button type="button" id="tabNew" class="on" onclick="setTab(1)">حساب جديد</button><button type="button" id="tabLogin" onclick="setTab(0)">تسجيل دخول</button></div>
 <label>رقم الهاتف</label>
-<div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc()">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
+<div class="phonerow"><button type="button" class="ccbtn" id="ccBtn" onclick="openCc('auth')">🇱🇧 لبنان +961 ▾</button><input class="field" id="inPhone" inputmode="tel" placeholder="رقمك بدون الصفر"></div>
 <label>رمز سري من 4 أرقام</label><input class="field" id="inPin" inputmode="numeric" maxlength="4" type="password" placeholder="••••">
 <button type="button" class="bigbtn" id="authBtn" onclick="doAuth()">إنشاء الحساب</button>
-<div class="credit">Berjawi App — الإصدار 6<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
+<div class="credit">Berjawi App — الإصدار 7<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b><br>المكالمات تحتاج رابطًا آمنًا HTTPS وإذن الكاميرا والميكروفون</div>
 </div></div>
 <div id="homeview" class="hidden">
 <div class="hdr"><img src="/icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1;min-width:0"><h1 style="font-size:19px">Berjawi App</h1><div class="sub" id="myInfo"></div></div><div class="avatar" id="myAvatar" style="width:40px;height:40px;font-size:17px">؟</div></div>
@@ -835,7 +953,20 @@ body.dark #micLevelWrap{background:#1f2c34}
 <div id="callsList"></div>
 </div>
 <div class="panel hidden" id="panel-contacts">
-<div class="searchbar"><input id="contactSearch" placeholder="ابحث عن شخص…" oninput="renderContactsTab()"><button type="button" class="newgrp" onclick="openGCallSheet()">📞 جماعية</button></div>
+<div class="searchbar"><input id="contactSearch" placeholder="ابحث عن شخص أو رقم…" oninput="renderContactsTab()"><button type="button" class="newgrp" onclick="openGCallSheet()">📞 جماعية</button></div>
+<div class="syncbox">
+<div class="syncbtns"><button type="button" id="syncContactsBtn" onclick="syncPhoneContacts()">📱 مزامنة جهات اتصال الهاتف</button><button type="button" id="addByNumberBtn" onclick="toggleAddByNumber()">➕ إضافة برقم</button></div>
+<div class="privnote">🔒 خصوصيتك: أرقام جهات اتصالك تُرسل فقط للمطابقة — لنعرف مين منهم مسجّل في Berjawi App ومين تدعوه. الأسماء والأرقام المطابَقة تُحفظ في حسابك أنت فقط وتظهر عندك أنت فقط، وما حدا غيرك بيشوفها.</div>
+<div id="syncStatus"></div>
+<div id="syncHelp" class="hidden">⚠️ <b>رابط الويب ما بيقدر يقرأ جهات اتصال هاتفك.</b><br>المتصفح ما بيسمح لأي موقع يوصل لأسماء وأرقام هاتفك. لمزامنة جهات اتصالك مثل واتساب، افتح <b>تطبيق Berjawi App المثبّت على أندرويد</b> واضغط «مزامنة جهات اتصال الهاتف» من هناك واسمح بإذن جهات الاتصال.<br>أو من هون: اضغط «➕ إضافة برقم» وأضف أي شخص برقمه يدويًا.</div>
+<div id="addForm" class="addform hidden">
+<label>إضافة برقم — اختر البلد واكتب الرقم</label>
+<div class="phonerow"><button type="button" class="ccbtn" id="addCcBtn" onclick="openCc('add')">🇱🇧 لبنان +961 ▾</button><input class="field" id="addPhoneIn" inputmode="tel" placeholder="الرقم بدون الصفر"></div>
+<label>الاسم (اختياري — بيظهر عندك أنت بس)</label><input class="field" id="addNameIn" maxlength="60" placeholder="مثال: أبو علي">
+<button type="button" class="bigbtn" id="addSubmitBtn" style="padding:14px" onclick="submitAddByNumber()">إضافة / التحقق من الرقم ✓</button>
+<div id="addResult"></div>
+</div>
+</div>
 <div id="contactsList"></div>
 </div>
 <div class="panel hidden" id="panel-status">
@@ -896,7 +1027,7 @@ body.dark #micLevelWrap{background:#1f2c34}
 <div class="hint" id="mediaTestStatus" style="font-size:14px;color:inherit"></div>
 </div>
 <div class="setsec"><h3>🔒 الخصوصية</h3>
-<div class="hint">«جهات الاتصال» تعني من تبادلت معهم رسائل أو تشاركهم مجموعة.</div>
+<div class="hint">«جهات الاتصال» تعني من هم في جهات اتصال هاتفك المزامَنة، أو تبادلت معهم رسائل، أو تشاركهم مجموعة.</div>
 <div class="setrow"><div class="lab">آخر ظهور<div class="sub2">من يقدر يشوف آخر وقت كنت فيه بالتطبيق</div></div><select id="privLastSeen" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
 <div class="setrow"><div class="lab">متصل الآن<div class="sub2">من يقدر يشوف إنك متصل الآن</div></div><select id="privOnline" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
 <div class="setrow"><div class="lab">الصورة الشخصية والنبذة</div><select id="privAvatar" onchange="savePrivacy()"><option value="everyone">الكل</option><option value="contacts">جهات الاتصال</option><option value="nobody">لا أحد</option></select></div>
@@ -932,21 +1063,21 @@ body.dark #micLevelWrap{background:#1f2c34}
 • <b>الرسالة الصوتية:</b> اضغط مطولًا على 🎤 وتكلم ثم اتركه للإرسال، أو انقر مرة للتسجيل وانقر ⏹ للإرسال.<br>
 • <b>إذا ما اشتغل الميكروفون أو الكاميرا:</b> روح على «الإعدادات ← إعدادات الكاميرا والميكروفون» تحت، وجرّب أزرار السماح والمعاينة هناك. وتذكّر إنو في طبقتين للإذن: إذن الموقع لهذا الرابط من المتصفح، وإذن تطبيق الهاتف (Chrome أو Berjawi App) من إعدادات الهاتف ← التطبيقات ← الأذونات.<br>
 • <b>المكالمات</b> تحتاج إنترنت ورابطًا آمنًا HTTPS، والطرف الثاني لازم يكون مسجّلًا بنفس الرابط.<br>
-• <b>الحظر:</b> افتح محادثة الشخص واضغط ⋮ فوق ← حظر.<br>
+• <b>جهات الاتصال:</b> من تطبيق أندرويد المثبّت اضغط «مزامنة جهات اتصال الهاتف» لتشوف مين من أسماء هاتفك مسجّل ومين تدعوه. رابط الويب ما بيقدر يقرأ جهات اتصال الهاتف، فاستخدم «إضافة برقم» من هون.<br>• <b>الحظر:</b> افتح محادثة الشخص واضغط ⋮ فوق ← حظر.<br>
 • النسخة تجريبية: الحسابات ممكن تنمسح عند تحديث الخادم المجاني، سجّل من جديد بنفس رقمك.
 </div>
 </div>
 <div class="setsec"><h3>ℹ️ حول التطبيق</h3>
 <div class="hint" style="font-size:15px;color:inherit;text-align:center">
-<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 6 (تجريبي)<br>
+<img src="/icon-192.png" alt="" style="width:72px;height:72px;border-radius:18px;display:block;margin:6px auto"><b>Berjawi App</b> — الإصدار 7 (تجريبي)<br>
 محادثات ومجموعات وحالة ومكالمات صوت وفيديو<br>
-التسجيل برقم الهاتف فقط، مع إعدادات كاميرا وميكروفون داخل التطبيق<br>
+التسجيل برقم الهاتف فقط، مع مزامنة جهات اتصال الهاتف وإعدادات كاميرا وميكروفون داخل التطبيق<br>
 صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b>
 </div>
 <button type="button" class="bigbtn red" style="padding:14px" onclick="logout()">تسجيل الخروج ⎋</button>
 </div>
 </div>
-<div class="credit">Berjawi App — الإصدار 6<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
+<div class="credit">Berjawi App — الإصدار 7<br>صُمّم هذا التطبيق على يد <b>أحمد برجاوي</b></div>
 <div id="tabbar">
 <button type="button" class="tabbtn on" id="tabbtn-chats" onclick="switchTab('chats')"><span class="tabbadge" id="badge-chats"></span><span class="ic">💬</span>المحادثات</button>
 <button type="button" class="tabbtn" id="tabbtn-calls" onclick="switchTab('calls')"><span class="tabbadge" id="badge-calls"></span><span class="ic">📞</span>المكالمات</button>
@@ -994,12 +1125,15 @@ window.onerror=function(m){var e=document.getElementById('errbar');e.style.displ
 var COUNTRIES=[['لبنان','+961','🇱🇧'],['ألمانيا','+49','🇩🇪'],['سوريا','+963','🇸🇾'],['فلسطين','+970','🇵🇸'],['الأردن','+962','🇯🇴'],['مصر','+20','🇪🇬'],['السعودية','+966','🇸🇦'],['الإمارات','+971','🇦🇪'],['قطر','+974','🇶🇦'],['الكويت','+965','🇰🇼'],['العراق','+964','🇮🇶'],['تركيا','+90','🇹🇷'],['فرنسا','+33','🇫🇷'],['بريطانيا','+44','🇬🇧'],['أمريكا','+1','🇺🇸'],['كندا','+1','🇨🇦'],['أستراليا','+61','🇦🇺'],['السويد','+46','🇸🇪'],['هولندا','+31','🇳🇱'],['بلجيكا','+32','🇧🇪'],['النمسا','+43','🇦🇹'],['سويسرا','+41','🇨🇭'],['إيطاليا','+39','🇮🇹'],['إسبانيا','+34','🇪🇸'],['اليونان','+30','🇬🇷'],['المغرب','+212','🇲🇦'],['الجزائر','+213','🇩🇿'],['تونس','+216','🇹🇳'],['ليبيا','+218','🇱🇾'],['اليمن','+967','🇾🇪'],['عُمان','+968','🇴🇲'],['البحرين','+973','🇧🇭'],['السودان','+249','🇸🇩'],['البرازيل','+55','🇧🇷'],['اليابان','+81','🇯🇵'],['الصين','+86','🇨🇳'],['الهند','+91','🇮🇳'],['روسيا','+7','🇷🇺'],['أوكرانيا','+380','🇺🇦'],['بولندا','+48','🇵🇱']];
 var EMOJIS=['😀','😂','🤣','😊','😍','😘','😎','🤔','😢','😭','😮','😴','🥰','😇','🙏','👍','👎','👏','🙌','💪','❤️','💚','🔥','🎉','🌹','🌿','☀️','⭐','✅','💯','🇱🇧','☕','🍰','🎂','🚗','✈️','🏠','📞','💬','👋'];
 var mySettings=null,blockedUsers=[],chatBlocked=false,lastChatBadge=0,contactNames={},saveNamePhone='';
+var phoneBook={synced:false,syncedAt:0,matched:{},unregistered:[]},addCc='+961',ccTarget='auth',contactsChunkBuffer=[],contactsSyncing=false;
 var token='',me=null,isNew=1,cc='+961',contacts=[],groups=[],chatWith=null,chatName='',chatGroup=null,chatGroupName='',lastTypingSent=0,currentTab='chats',callHistory=[],statusData={mine:[],others:[]},lastMsgs=[],reactMsgId=null,badges={chats:0,calls:0,status:0};
 try{token=localStorage.getItem('chatToken')||'';}catch(e){}
 function $(id){return document.getElementById(id);}
 function esc(s){return String(s||'').split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split('"').join('&quot;');}
 function dispName(name,phone){var saved=phone?contactNames[phone]:'';if(saved)return saved;var n=String(name||'').trim();return n||phone||'؟';}
 function applyContactNames(j){if(j&&j.contactNames&&typeof j.contactNames==='object')contactNames=j.contactNames;}
+function applyPhoneBook(j){if(j&&j.phoneBook&&typeof j.phoneBook==='object'){phoneBook=j.phoneBook;if(!phoneBook.unregistered)phoneBook.unregistered=[];if(!phoneBook.matched)phoneBook.matched={};}updateSyncStatus();}
+function updateSyncStatus(){var el=$('syncStatus');if(!el)return;if(phoneBook&&phoneBook.synced){var mc=phoneBook.matchedCount!==undefined?phoneBook.matchedCount:Object.keys(phoneBook.matched||{}).length;el.textContent='✓ تمت مزامنة جهات اتصال هاتفك'+(phoneBook.syncedAt?' — آخر مزامنة '+fmtWhen(phoneBook.syncedAt):'')+' • '+mc+' مسجّل • '+((phoneBook.unregistered||[]).length)+' غير مسجّل';}else{el.textContent='لسا ما زامنت جهات اتصال هاتفك. زامنها من التطبيق المثبّت، أو أضف برقم من هون.';}}
 function avatarInitial(name){var n=String(name||'').trim();if(!n)return '👤';var c=n.charAt(0);if(c==='+'||(c>='0'&&c<='9'))return '👤';return c;}
 function avatarInner(name,avatar){return avatar?'<img src="'+avatar+'" alt="">':esc(avatarInitial(name));}
 function avatarHtml(name,avatar,extra,online){
@@ -1015,7 +1149,7 @@ function api(path,method,body){
   return fetch(path,opt).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'حدث خطأ');return j;});}).catch(function(e){throw new Error(e.message&&e.message!=='Failed to fetch'?e.message:'تعذّر الاتصال بالخادم، انتظر لحظة وحاول من جديد');});
 }
 function setTab(n){isNew=n;$('tabNew').className=n?'on':'';$('tabLogin').className=n?'':'on';$('authBtn').textContent=n?'إنشاء الحساب':'تسجيل الدخول';}
-function openCc(){$('ccsheet').className='sheet open';renderCc();}
+function openCc(target){ccTarget=target||'auth';$('ccsheet').className='sheet open';renderCc();}
 function closeCc(){$('ccsheet').className='sheet';}
 function renderCc(){
   var q=$('ccSearch').value.trim();var h='';
@@ -1025,12 +1159,12 @@ function renderCc(){
   });
   $('ccList').innerHTML=h||'<div class="empty">لا يوجد بلد بهذا الاسم</div>';
 }
-function pickCc(el){cc=el.getAttribute('data-code');$('ccBtn').textContent=el.getAttribute('data-label')+' ▾';closeCc();}
+function pickCc(el){var code=el.getAttribute('data-code');if(ccTarget==='add'){addCc=code;$('addCcBtn').textContent=el.getAttribute('data-label')+' ▾';}else{cc=code;$('ccBtn').textContent=el.getAttribute('data-label')+' ▾';}closeCc();}
 function doAuth(){
   var btn=$('authBtn');btn.disabled=true;btn.textContent='جارٍ الاتصال… انتظر لحظة';
   var body={cc:cc,phone:$('inPhone').value.trim(),pin:$('inPin').value.trim()};
   api(isNew?'/api/register':'/api/login','POST',body).then(function(j){
-    token=j.token;me=j.user;applyContactNames(j);if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
+    token=j.token;me=j.user;applyContactNames(j);applyPhoneBook(j);if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
     try{localStorage.setItem('chatToken',token);}catch(e){}
     btn.disabled=false;setTab(isNew);showHome();
   }).catch(function(e){btn.disabled=false;setTab(isNew);toast(e.message);});
@@ -1194,7 +1328,7 @@ function openChatMenu(){
   $('chatmenusheet').className='sheet open';
 }
 function closeChatMenu(){$('chatmenusheet').className='sheet';}
-function logout(){stopMediaTests();token='';me=null;contactNames={};contacts=[];groups=[];chatWith=null;chatGroup=null;try{localStorage.removeItem('chatToken');}catch(e){}$('homeview').className='hidden';$('chatview').className='hidden';$('authview').className='';}
+function logout(){stopMediaTests();token='';me=null;contactNames={};phoneBook={synced:false,syncedAt:0,matched:{},unregistered:[]};contacts=[];groups=[];chatWith=null;chatGroup=null;try{localStorage.removeItem('chatToken');}catch(e){}$('homeview').className='hidden';$('chatview').className='hidden';$('authview').className='';}
 function showHome(){
   $('authview').className='hidden';$('chatview').className='hidden';$('homeview').className='';
   updateMeUI();switchTab(currentTab||'chats');loadHomeData();loadSettings();
@@ -1262,7 +1396,7 @@ function switchTab(name){
 function loadHomeData(){
   if(!token)return;
   api('/api/contacts').then(function(j){
-    contacts=j.contacts||[];groups=j.groups||[];me=j.me;applyContactNames(j);
+    contacts=j.contacts||[];groups=j.groups||[];me=j.me;applyContactNames(j);applyPhoneBook(j);
     if(j.settings&&!mySettings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}
     if(j.badges&&j.badges.chats>lastChatBadge&&lastChatBadge>=0&&token)beep();
     if(j.badges)lastChatBadge=j.badges.chats||0;
@@ -1301,21 +1435,205 @@ function renderChats(){
   });
   $('chatsList').innerHTML=h||'<div class="empty">لا توجد محادثات بعد.<br>روح على «جهات الاتصال» وابدأ محادثة، أو اعمل مجموعة جديدة 👥</div>';
 }
+function contactMatchesQuery(c,q){
+  if(!q)return true;
+  var hay=[c.name||'',c.ownName||'',c.phoneBookName||'',c.savedName||'',dispName(c.name,c.phone),c.phone||''].join(' ').toLowerCase();
+  return hay.indexOf(q.toLowerCase())>=0;
+}
+function registeredContactRow(c,fromPhone){
+  var nm=dispName(c.name,c.phone);
+  var sub=c.blocked?'محظور':(c.online?'متصل الآن':(lastSeenText(c)||c.about||''));
+  sub=(sub?sub+' • ':'')+c.phone;
+  var h='<div class="contact" data-phone="'+esc(c.phone)+'" data-name="'+esc(nm)+'">';
+  h+='<div onclick="openChat(this.parentNode)">'+avatarHtml(nm,c.avatar,'',c.online)+'</div>';
+  h+='<div class="main" onclick="openChat(this.parentNode)"><div class="nm">'+esc(nm)+(fromPhone?'<span class="chip">📱 من هاتفك</span>':'')+(c.blocked?' 🚫':'')+'</div><div class="last">'+esc(sub)+'</div></div>';
+  h+='<div class="rowbtns"><button type="button" class="roundbtn" title="محادثة" onclick="openChat(this.parentNode.parentNode)">💬</button><button type="button" class="roundbtn" title="مكالمة صوتية" data-type="voice" onclick="callContact(this)">📞</button><button type="button" class="roundbtn" title="مكالمة فيديو" data-type="video" onclick="callContact(this)">🎥</button><button type="button" class="roundbtn" title="حفظ الاسم" onclick="saveNameContact(this)">💾</button></div>';
+  return h+'</div>';
+}
+function unregisteredContactRow(u){
+  var nm=String(u.name||'').trim()||u.phone;
+  var h='<div class="contact" data-phone="'+esc(u.phone)+'" data-name="'+esc(nm)+'">';
+  h+=avatarHtml(nm,'','',null);
+  h+='<div class="main"><div class="nm">'+esc(nm)+'</div><div class="last">'+esc(u.phone)+' • غير مسجّل بعد</div></div>';
+  h+='<button type="button" class="invitebtn" data-phone="'+esc(u.phone)+'" data-name="'+esc(u.name||'')+'" onclick="inviteContact(this)">دعوة</button>';
+  return h+'</div>';
+}
+function byDisplayName(a,b){return dispName(a.name,a.phone).localeCompare(dispName(b.name,b.phone));}
 function renderContactsTab(){
-  var q=($('contactSearch').value||'').trim();var h='';
-  contacts.forEach(function(c){
-    if(q&&(c.name||'').indexOf(q)<0&&(c.ownName||'').indexOf(q)<0&&dispName(c.name,c.phone).indexOf(q)<0&&c.phone.indexOf(q)<0)return;
-    h+='<div class="contact" data-phone="'+esc(c.phone)+'" data-name="'+esc(dispName(c.name,c.phone))+'">';
-    h+='<div onclick="openChat(this.parentNode)">'+avatarHtml(dispName(c.name,c.phone),c.avatar,'',c.online)+'</div>';
-    h+='<div class="main" onclick="openChat(this.parentNode)"><div class="nm">'+esc(dispName(c.name,c.phone))+(c.blocked?' 🚫':'')+'</div><div class="last">'+esc(c.blocked?'محظور':(c.online?'متصل الآن':(lastSeenText(c)||c.about||c.phone)))+'</div></div>';
-    h+='<div class="rowbtns"><button type="button" class="roundbtn" title="حفظ الاسم" onclick="saveNameContact(this)">💾</button><button type="button" class="roundbtn" title="مكالمة فيديو" onclick="callContact(this,\\'video\\')">🎥</button><button type="button" class="roundbtn" title="مكالمة صوتية" onclick="callContact(this,\\'voice\\')">📞</button></div>';
-    h+='</div>';
+  var q=($('contactSearch').value||'').trim();
+  var registeredPhones={};contacts.forEach(function(c){registeredPhones[c.phone]=1;});
+  var matched=contacts.filter(function(c){return c.inPhoneBook;}).filter(function(c){return contactMatchesQuery(c,q);}).sort(byDisplayName);
+  var others=contacts.filter(function(c){return !c.inPhoneBook;}).filter(function(c){return contactMatchesQuery(c,q);}).sort(byDisplayName);
+  var unreg=(phoneBook.unregistered||[]).filter(function(u){return u&&u.phone&&!registeredPhones[u.phone];})
+    .filter(function(u){return !q||(String(u.name||'')+' '+u.phone).toLowerCase().indexOf(q.toLowerCase())>=0;})
+    .sort(function(a,b){return String(a.name||a.phone).localeCompare(String(b.name||b.phone));});
+  if(q&&!matched.length&&!others.length&&!unreg.length){
+    $('contactsList').innerHTML='<div class="empty">لا توجد نتائج عن «'+esc(q)+'».<br>جرّب اسمًا أو رقمًا آخر، أو أضف الشخص برقمه من «➕ إضافة برقم» فوق.</div>';
+    return;
+  }
+  var h='';
+  h+='<h3 class="sec">📱 من جهات اتصال هاتفك ('+matched.length+')</h3>';
+  if(matched.length)matched.forEach(function(c){h+=registeredContactRow(c,true);});
+  else if(phoneBook.synced)h+='<div class="secempty">زامنت جهات اتصالك، بس ولا واحد منهم مسجّل بعد. ادعُهم من قسم «غير مسجّلين» تحت 👇 أو أضف شخصًا برقمه.</div>';
+  else h+='<div class="secempty">لسا ما زامنت جهات اتصال هاتفك.<br>الخطوة الجاية: من تطبيق أندرويد المثبّت اضغط «📱 مزامنة جهات اتصال الهاتف» فوق، أو أضف أي شخص برقمه من «➕ إضافة برقم».</div>';
+  h+='<h3 class="sec">👥 مسجّلون آخرون ('+others.length+')</h3>';
+  if(others.length)others.forEach(function(c){h+=registeredContactRow(c,false);});
+  else h+='<div class="secempty">'+(contacts.length?'كل المسجّلين اللي بتعرفهم موجودين أصلًا في جهات اتصال هاتفك فوق ✓':'لا يوجد أشخاص مسجّلون بعد غيرك.<br>الخطوة الجاية: ادعُ أصدقاءك بالرابط أو برقمهم من «➕ إضافة برقم»، وبيظهروا هنا لما يسجّلوا.')+'</div>';
+  h+='<h3 class="sec">✉️ غير مسجّلين — ادعُهم ('+unreg.length+')</h3>';
+  if(unreg.length)unreg.forEach(function(u){h+=unregisteredContactRow(u);});
+  else if(phoneBook.synced)h+='<div class="secempty">ممتاز 🎉 كل جهات اتصال هاتفك مسجّلين، ما في حدا تدعوه.</div>';
+  else h+='<div class="secempty">بعد المزامنة من التطبيق المثبّت، بيظهر هون مين من أسماء هاتفك لسا ما سجّل، مع زر «دعوة» لكل واحد. أو أضف رقمًا يدويًا من «➕ إضافة برقم» وادعُه من هون.</div>';
+  $('contactsList').innerHTML=h;
+}
+function setSyncBusy(busy,msg){
+  contactsSyncing=busy;
+  var btn=$('syncContactsBtn');if(btn){btn.disabled=busy;btn.textContent=busy?'⏳ جارٍ المزامنة…':'📱 مزامنة جهات اتصال الهاتف';}
+  if(msg){var el=$('syncStatus');if(el)el.textContent=msg;}
+}
+function contactsBridge(){try{return (window.BerjawiNative&&typeof window.BerjawiNative.requestContacts==='function')?window.BerjawiNative:null;}catch(e){return null;}}
+function syncPhoneContacts(){
+  if(contactsSyncing)return;
+  var bridge=contactsBridge();
+  if(!bridge){
+    $('syncHelp').className='';
+    toast('رابط الويب ما بيقدر يقرأ جهات اتصال هاتفك. افتح التطبيق المثبّت على أندرويد للمزامنة، أو أضف برقم يدويًا من هون.',9000);
+    $('syncHelp').scrollIntoView({behavior:'smooth',block:'center'});
+    return;
+  }
+  $('syncHelp').className='hidden';
+  try{
+    if(typeof bridge.hasContactsPermission==='function'&&!bridge.hasContactsPermission())toast('اسمح بإذن جهات الاتصال لما يطلبه الهاتف 📱',6000);
+  }catch(e){}
+  contactsChunkBuffer=[];
+  setSyncBusy(true,'⏳ جارٍ قراءة جهات اتصال هاتفك…');
+  try{
+    var r=bridge.requestContacts();
+    if(r&&typeof r.catch==='function')r.catch(function(e){window.__berjawiContactsError(e&&e.message?e.message:String(e||''));});
+  }catch(e){window.__berjawiContactsError(e&&e.message?e.message:String(e||''));}
+}
+function parseContactsPayload(payload){
+  var data=payload;
+  if(typeof data==='string'){try{data=JSON.parse(data);}catch(e){return null;}}
+  if(data&&!Array.isArray(data)&&Array.isArray(data.contacts))data=data.contacts;
+  if(!Array.isArray(data))return null;
+  return data.map(function(e){
+    if(!e||typeof e!=='object')return null;
+    return {name:String(e.name||e.displayName||'').trim(),phone:String(e.phone||e.number||e.phoneNumber||'').trim()};
+  }).filter(function(e){return e&&e.phone;});
+}
+function submitPhoneContacts(list){
+  if(!token){setSyncBusy(false);toast('سجّل دخولك أولًا ثم زامن جهات اتصالك',7000);return;}
+  list=(list||[]).slice(0,2000);
+  setSyncBusy(true,'⏳ جارٍ مطابقة '+list.length+' جهة اتصال…');
+  toast('جارٍ مزامنة '+list.length+' جهة اتصال… ⏳',6000);
+  api('/api/contacts/match','POST',{contacts:list}).then(function(j){
+    applyContactNames(j);applyPhoneBook(j);
+    var matchedPhones={};(j.matched||[]).forEach(function(u){matchedPhones[u.phone]=u;});
+    contacts.forEach(function(c){
+      if(matchedPhones[c.phone]){c.inPhoneBook=true;c.phoneBookName=matchedPhones[c.phone].phoneBookName||'';c.name=matchedPhones[c.phone].name||c.name;}
+      else c.inPhoneBook=false;
+    });
+    setSyncBusy(false);
+    updateSyncStatus();renderContactsTab();
+    var mc=(j.counts&&j.counts.matched)||0,uc=(j.counts&&j.counts.unregistered)||0;
+    toast('تمت المزامنة ✓ '+mc+' من جهات اتصالك مسجّلين، و'+uc+' غير مسجّلين تقدر تدعوهم من تحت 👇',8000);
+    loadHomeData();
+  }).catch(function(e){
+    setSyncBusy(false);updateSyncStatus();
+    toast('ما تمت المزامنة: '+e.message+' — حاول من جديد',9000);
   });
-  $('contactsList').innerHTML=h||'<div class="empty">لا يوجد أشخاص مسجّلون بعد.<br>ابعث رابط التطبيق لأصدقائك ليسجّلوا بأرقامهم، وبيظهروا هنا.</div>';
+}
+window.__berjawiContacts=function(jsonString){
+  var list=parseContactsPayload(jsonString);
+  contactsChunkBuffer=[];
+  if(!list){window.__berjawiContactsError('وصلت جهات الاتصال بصيغة غير مفهومة');return;}
+  submitPhoneContacts(list);
+};
+window.__berjawiContactsChunk=function(jsonString,isLast){
+  var list=parseContactsPayload(jsonString);
+  if(!list){window.__berjawiContactsError('وصلت جهات الاتصال بصيغة غير مفهومة');return;}
+  contactsChunkBuffer=contactsChunkBuffer.concat(list);
+  var last=(isLast===true||isLast===1||isLast==='true'||isLast==='1');
+  if(last){
+    var all=contactsChunkBuffer;contactsChunkBuffer=[];
+    submitPhoneContacts(all);
+  }else{
+    setSyncBusy(true,'⏳ جارٍ استلام جهات اتصال هاتفك… وصل '+contactsChunkBuffer.length+' حتى الآن');
+  }
+};
+window.__berjawiContactsError=function(msg){
+  contactsChunkBuffer=[];
+  setSyncBusy(false);updateSyncStatus();
+  var m=String(msg||'').trim();
+  toast('ما قدرنا نقرأ جهات اتصال هاتفك'+(m?': '+m:'')+'. تأكد إنك سمحت بإذن جهات الاتصال من إعدادات الهاتف ← التطبيقات ← Berjawi App ← الأذونات، ثم حاول من جديد. أو أضف برقم يدويًا.',10000);
+};
+function toggleAddByNumber(){
+  var f=$('addForm');
+  f.className=(f.className.indexOf('hidden')>=0)?'addform':'addform hidden';
+  if(f.className==='addform')setTimeout(function(){try{$('addPhoneIn').focus();}catch(e){}},200);
+}
+function submitAddByNumber(){
+  var phone=$('addPhoneIn').value.trim(),name=$('addNameIn').value.trim();
+  if(!phone){toast('اكتب رقم الهاتف أولًا');return;}
+  var btn=$('addSubmitBtn');btn.disabled=true;btn.textContent='جارٍ التحقق…';
+  api('/api/contacts/add','POST',{cc:addCc,phone:phone,name:name}).then(function(j){
+    btn.disabled=false;btn.textContent='إضافة / التحقق من الرقم ✓';
+    applyContactNames(j);applyPhoneBook(j);
+    if(j.registered&&j.user){
+      var found=false;contacts.forEach(function(c){if(c.phone===j.user.phone){found=true;Object.keys(j.user).forEach(function(k){c[k]=j.user[k];});}});
+      if(!found)contacts.push(j.user);
+      $('addResult').innerHTML='✅ <b>'+esc(dispName(j.user.name,j.user.phone))+'</b> مسجّل أصلًا، فتحنا لك المحادثة معه.';
+      toast('✅ '+dispName(j.user.name,j.user.phone)+' مسجّل، تقدر تراسله وتتصل فيه هلا');
+      loadHomeData();
+      chatWith=j.user.phone;chatName=dispName(j.user.name,j.user.phone);chatGroup=null;chatBlocked=!!j.user.blocked;
+      enterChat(chatName,avatarInitial(chatName),'',false,j.user.avatar||contactAvatar(chatWith));
+    }else{
+      $('addResult').innerHTML='ℹ️ الرقم <span style="direction:ltr;display:inline-block">'+esc(j.phone)+'</span> لسا غير مسجّل. ابعث له دعوة ليسجّل برقمه: <button type="button" class="invitebtn" data-phone="'+esc(j.phone)+'" data-name="'+esc(j.name||name)+'" onclick="inviteContact(this)">دعوة ✉️</button>';
+      toast('هذا الرقم غير مسجّل بعد، ادعُه من زر «دعوة» ✉️',7000);
+      renderContactsTab();
+    }
+  }).catch(function(e){
+    btn.disabled=false;btn.textContent='إضافة / التحقق من الرقم ✓';
+    toast(e.message,8000);
+  });
+}
+function inviteTextFor(name){
+  var link=window.location.origin+'/';
+  return 'مرحبًا'+(name?' '+name:'')+' 👋 أنا أستخدم Berjawi App للمحادثات والمكالمات الصوت والفيديو. سجّل برقم هاتفك من هذا الرابط وخلّينا نتواصل هناك: '+link;
+}
+function inviteContact(btn){inviteByPhone(btn.getAttribute('data-phone'),btn.getAttribute('data-name')||'');}
+function inviteByPhone(phone,name){
+  if(!phone)return;
+  var text=inviteTextFor(name);
+  if(navigator.share){
+    navigator.share({title:'Berjawi App',text:text,url:window.location.origin+'/'}).catch(function(e){
+      if(e&&e.name==='AbortError')return;
+      fallbackInvite(phone,text);
+    });
+    return;
+  }
+  fallbackInvite(phone,text);
+}
+function fallbackInvite(phone,text){
+  var digits=String(phone).replace(/[^0-9]/g,'');
+  var win=null;
+  try{win=window.open('https://wa.me/'+digits+'?text='+encodeURIComponent(text),'_blank');}catch(e){}
+  if(win)return;
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){
+      toast('نسخنا نص الدعوة ✓ الصقه وابعتُه له بأي طريقة',8000);
+    }).catch(function(){smsInvite(phone,text);});
+    return;
+  }
+  smsInvite(phone,text);
+}
+function smsInvite(phone,text){
+  toast('فتحنا لك رسالة SMS جاهزة للإرسال ✉️',6000);
+  window.location.href='sms:'+phone+'?&body='+encodeURIComponent(text);
 }
 function callContact(btn,type){
   var row=btn.parentNode.parentNode;
-  startCallWith(row.getAttribute('data-phone'),dispName(row.getAttribute('data-name'),row.getAttribute('data-phone')),type);
+  startCallWith(row.getAttribute('data-phone'),dispName(row.getAttribute('data-name'),row.getAttribute('data-phone')),type||btn.getAttribute('data-type')||'voice');
 }
 function openGroupSheet(){
   var h='';
@@ -2409,7 +2727,7 @@ setInterval(function(){
   if(currentTab==='status')loadStatus();
 },2500);
 if(token){
-  api('/api/me').then(function(j){me=j.user;applyContactNames(j);if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}showHome();}).catch(function(){token='';});
+  api('/api/me').then(function(j){me=j.user;applyContactNames(j);applyPhoneBook(j);if(j.settings){mySettings=j.settings;applyTheme(mySettings.appearance&&mySettings.appearance.theme);}showHome();}).catch(function(){token='';});
 }
 </script></body></html>
 `;
